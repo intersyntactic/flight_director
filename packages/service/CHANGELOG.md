@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.14.1
+
+- Exits 75 when its logbook subscription ends without a stop signal, so
+  systemd restarts it against the new logbook. Before, the SIGTERM watch
+  kept the process running with nothing subscribed, deciding nothing and
+  logging nothing.
+
 ## 0.14.0
 
 Breaking. The airlock is the flight director, on the newest of everything

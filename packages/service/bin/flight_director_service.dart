@@ -92,7 +92,10 @@ Future<void> main() async {
   // One SIGTERM watch for both: the service stops taking new entries, and a
   // write the logbook isn't answering stops retrying. `first` ends the
   // watch, so a second SIGTERM ends the process at once.
-  final stopRequested = ProcessSignal.sigterm.watch().first.then((_) {});
+  var stopSignalled = false;
+  final stopRequested = ProcessSignal.sigterm.watch().first.then((_) {
+    stopSignalled = true;
+  });
   final writer = FlightDirectorEntryWriter(
     LogbookClient(logbookSocket),
     stopRequested: stopRequested,
@@ -155,5 +158,16 @@ Future<void> main() async {
       'flight director: stopped while the logbook was not answering a '
       'write; the next start answers what it left',
     );
+  }
+  if (!stopSignalled) {
+    // The subscription ended without a stop signal: the logbook went away.
+    // The SIGTERM watch above would keep the process alive with nothing
+    // read, so exit for systemd to restart it against the new logbook.
+    stderr.writeln(
+      'flight director: the logbook subscription ended; exiting so it is '
+      'restarted',
+    );
+    await stderr.flush();
+    exit(75);
   }
 }
