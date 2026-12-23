@@ -295,6 +295,33 @@ final class ProposalToDecide implements ReadToDecide {
       },
       FetchAction(:final fetch) => switch (onFetch(action)) {
         Refuse(:final reason, :final reliedOn) => deny(reason, reliedOn),
+        // A read of Word text is granted only under a row's consent to
+        // read it, and a plain fetch never under one.
+        GrantFetch(:final reliedOn) when fetch.readAs != null => deny(
+          const WordTextWindowDoesNotFit(),
+          reliedOn,
+        ),
+        GrantFetchReadingWordText(
+          :final rule,
+          :final reads,
+          :final by,
+          :final reliedOn,
+        ) =>
+          switch (fetch.readAs) {
+            null => deny(const KeepRuleDoesNotFit(), reliedOn),
+            final window when !reads.covers(window) => deny(
+              const WordTextWindowDoesNotFit(),
+              reliedOn,
+            ),
+            _ => switch (GrantedFetch.readingWordText(fetch, rule, reads, by)) {
+              final granted? => AllowedFetch.of(
+                granted,
+                validUntil: validUntil,
+                reliedOn: reliedOn,
+              ),
+              null => deny(const RedirectRuleDoesNotFit(), reliedOn),
+            },
+          },
         GrantFetch(:final keeps, :final reliedOn)
             when !keeps.pairsWith(fetch.keep) =>
           deny(const KeepRuleDoesNotFit(), reliedOn),
@@ -661,6 +688,24 @@ final class GrantFetch implements FetchRuling {
 
   final RedirectRule rule;
   final ResponseBodyRule keeps;
+  final AllowedByRowOrPerson by;
+
+  @override
+  final List<EntryId> reliedOn;
+}
+
+/// A fetch of a Word document allowed by [by], following [rule] and keeping
+/// no more of its text than the row's consent [reads] covers.
+final class GrantFetchReadingWordText implements FetchRuling {
+  const GrantFetchReadingWordText({
+    required this.rule,
+    required this.reads,
+    required this.by,
+    this.reliedOn = const [],
+  });
+
+  final RedirectRule rule;
+  final ReadsWordText reads;
   final AllowedByRowOrPerson by;
 
   @override

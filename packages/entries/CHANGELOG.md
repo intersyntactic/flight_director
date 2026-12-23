@@ -1,3 +1,14 @@
+## 0.4.1
+
+- A fetch that keeps a window of a Word document's text is granted by
+  `GrantedFetch.readingWordText`, under a row's `ReadsWordText` consent, on
+  is_flight_rules ^0.32.1 and is_web_request_vocabulary ^0.13.1. Its allow
+  writes `readsWordText` in place of `keeps`, and reading one back refuses
+  `keeps` on a read, `readsWordText` on a plain fetch, and a consent that
+  doesn't cover the fetch's window.
+- A denial can carry flight_rules' `WordTextWindowDoesNotFit`, which a
+  reader on is_flight_rules 0.32.0 refuses.
+
 ## 0.4.0
 
 - **Breaking:** a sign-in is an account, on is_flight_rules ^0.32.0,

@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.15.0
+
+- A web request is looked up with its method (flight_rules'
+  `webRequestsGrantForMethod`). A row posting into the trajectory's own
+  conversation grants a POST or a PUT there, and no longer a DELETE or a
+  PATCH.
+- A fetch that reads a window of a Word document's text is granted only
+  under a row consenting to it (`readingWordTextGrantFor`), for the path
+  the fetch resolved to, and a plain fetch is never granted under such a
+  row. A window wider than the row's consent, or cut by another reader, is
+  denied as `WordTextWindowDoesNotFit`.
+
 ## 0.14.1
 
 - Exits 75 when its logbook subscription ends without a stop signal, so

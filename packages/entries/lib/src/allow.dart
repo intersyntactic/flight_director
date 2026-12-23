@@ -404,6 +404,24 @@ final class GrantedFetch {
     null => null,
   };
 
+  /// [fetch], which reads a window of a Word document's text, bound to
+  /// [rule] under the row's consent [reads]; null when [fetch] reads no
+  /// window, [reads] doesn't cover it, or [GrantedRequest.readingWordText]
+  /// refuses the rule. The only way a grant reads Word text.
+  static GrantedFetch? readingWordText(
+    WebFetch fetch,
+    RedirectRule rule,
+    ReadsWordText reads,
+    AllowedByRowOrPerson by,
+  ) => switch (GrantedRequest.readingWordText(
+    fetch.asRequest,
+    rule,
+    reads: reads,
+  )) {
+    final bound? => GrantedFetch._(fetch, bound, by),
+    null => null,
+  };
+
   /// The fetch as asked: where, as whom, and what of the body to keep.
   final WebFetch fetch;
 

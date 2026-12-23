@@ -154,22 +154,39 @@ Allow<Object> _allowFromJson(Object? raw, AllowHead head, String field) {
           reliedOn: reliedOn,
         );
       case _AllowCase.fetch:
-        exactly(const {'request', 'redirects', 'keeps', 'by', 'reliedOn'});
         driverOf(WebDriver.named(head.driver));
         final fetch = WebFetch.fromJson(json.value('request'));
-        final keeps = decodeResponseBodyRule(json.value('keeps'));
-        if (!keeps.pairsWith(fetch.keep)) {
-          throw FormatException('$at.keeps: can not be granted to its fetch');
+        final redirects = decodeRedirectRule(json.value('redirects'));
+        final by = _rowOrPersonRequired(json.raw('by'), '$at.by');
+        // A fetch that reads Word text is granted under the row's consent
+        // to read it, never under a keep rule, and the other way round.
+        final GrantedFetch? granted;
+        if (fetch.readAs == null) {
+          exactly(const {'request', 'redirects', 'keeps', 'by', 'reliedOn'});
+          final keeps = decodeResponseBodyRule(json.value('keeps'));
+          if (!keeps.pairsWith(fetch.keep)) {
+            throw FormatException('$at.keeps: can not be granted to its fetch');
+          }
+          granted = GrantedFetch.of(fetch, redirects, keeps, by);
+        } else {
+          exactly(const {
+            'request',
+            'redirects',
+            'readsWordText',
+            'by',
+            'reliedOn',
+          });
+          granted = GrantedFetch.readingWordText(
+            fetch,
+            redirects,
+            decodeReadsWordText(json.value('readsWordText')),
+            by,
+          );
         }
         return AllowedFetch._(
-          GrantedFetch.of(
-                fetch,
-                decodeRedirectRule(json.value('redirects')),
-                keeps,
-                _rowOrPersonRequired(json.raw('by'), '$at.by'),
-              ) ??
+          granted ??
               (throw FormatException(
-                '$at.redirects: can not be granted to its fetch',
+                '$at: its grant can not be bound to its fetch',
               )),
           validUntil: validUntil,
           reliedOn: reliedOn,

@@ -217,10 +217,17 @@ WebRequestsRuling _grantEachWebRequest(
         ({RedirectRule rule, ResponseBodyRule keeps, AllowedByRowOrPerson by})
       >.identity();
   for (final request in requests) {
-    final grant = rulesVersion.webRequestsGrantFor(
+    // ChangingRequests holds no GET, so every request here has a changing
+    // method; one without is refused rather than looked up method-blind.
+    final method = request.method.changing;
+    if (method == null) {
+      return Refuse(NoRowCovers(rules: rulesVersion.entry));
+    }
+    final grant = rulesVersion.webRequestsGrantForMethod(
       request.origin,
       request.path,
       _goesAs(request),
+      method: method,
       pooled: const {},
       postEndpoint: postEndpoint,
       at: at,
@@ -267,7 +274,37 @@ PostRuling _grantPostAccount(
   };
 }
 
+/// The lookups are given [fetch]'s own resolved path, the one the grant
+/// binds and the driver sends, so what is checked is what goes out.
 FetchRuling _grantFetch(
+  RulesVersion rulesVersion,
+  ProposedRequest fetch, {
+  required TrajectoryAddress? at,
+}) => fetch.readAs == null
+    ? _grantPlainFetch(rulesVersion, fetch, at: at)
+    : switch (rulesVersion.readingWordTextGrantFor(
+        fetch.origin,
+        fetch.path,
+        _goesAs(fetch),
+        pooled: const {},
+        at: at,
+      )) {
+        null => Refuse(NoRowCovers(rules: rulesVersion.entry)),
+        (
+          :final row,
+          version: _,
+          :final redirects,
+          redirectRows: _,
+          :final reads,
+        ) =>
+          GrantFetchReadingWordText(
+            rule: redirects,
+            reads: reads,
+            by: AllowedByRow(row, rules: rulesVersion.entry),
+          ),
+      };
+
+FetchRuling _grantPlainFetch(
   RulesVersion rulesVersion,
   ProposedRequest fetch, {
   required TrajectoryAddress? at,

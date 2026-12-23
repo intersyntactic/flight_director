@@ -499,7 +499,10 @@ Object? _decisionToJson(Decision decision) {
       'fetch': {
         'request': granted.fetch.toJson(),
         'redirects': encodeRedirectRule(granted.request.redirects),
-        'keeps': encodeResponseBodyRule(granted.request.keeps),
+        ...switch (granted.request.readsWordText) {
+          final reads? => {'readsWordText': encodeReadsWordText(reads)},
+          null => {'keeps': encodeResponseBodyRule(granted.request.keeps)},
+        },
         ...by(granted.by),
         ...reliedOn(),
       },

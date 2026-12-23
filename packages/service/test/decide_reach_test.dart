@@ -291,6 +291,43 @@ void main() {
       );
     });
 
+    ProposedRequest send(ChangingMethod method) => ProposedRequest.change(
+      _site,
+      method: method,
+      path: WebPath.parse('/post/abc')!,
+      account: _account,
+    );
+
+    test('grants a POST and a PUT (a card update) to its own conversation, '
+        'and refuses a DELETE and a PATCH there', () {
+      final grants = _grants(version: version(), postEndpoint: endpoint);
+      for (final method in [ChangingMethod.post, ChangingMethod.put]) {
+        expect(
+          grants.onWebRequests(_trajectory, _makes([send(method)])),
+          isA<GrantWebRequests>(),
+          reason: '$method',
+        );
+      }
+      for (final method in [ChangingMethod.delete, ChangingMethod.patch]) {
+        expect(
+          grants.onWebRequests(_trajectory, _makes([send(method)])),
+          _refusedNoRowCovers,
+          reason: '$method',
+        );
+      }
+    });
+
+    test('refuses the whole reach when one of its requests is a DELETE', () {
+      final grants = _grants(version: version(), postEndpoint: endpoint);
+      expect(
+        grants.onWebRequests(
+          _trajectory,
+          _makes([send(ChangingMethod.post), send(ChangingMethod.delete)]),
+        ),
+        _refusedNoRowCovers,
+      );
+    });
+
     test("refuses a path outside the post endpoint's prefix", () {
       final grants = _grants(version: version(), postEndpoint: endpoint);
       expect(
@@ -420,6 +457,88 @@ void main() {
         grants.onFetch(
           _trajectory,
           _fetch(_site, '/v1.0/drives/D/items/OTHER/content'),
+        ),
+        _refusedNoRowCovers,
+      );
+    });
+  });
+
+  group('GrantsReaches.onFetch reading Word text', () {
+    final pattern = PathPattern.parse(
+      '/v1.0/drives/D/items/F:/{name}:/content',
+    )!;
+    final readerVersion = DocxModuleVersion.parse('0.3.0')!;
+    final reads = ReadsWordText.upTo(20000, readerVersion: readerVersion)!;
+    GrantToFetch fileGrant({ReadsWordText? readsWordText}) => GrantToFetch(
+      FromPathsMatching.of(_site, [pattern])!,
+      GoesAsAccount(_account),
+      keeps: _keepsWholeBody,
+      readsWordText: readsWordText,
+    );
+    final window = WordTextWindow.of(
+      offset: 0,
+      maxChars: 5000,
+      readerVersion: readerVersion,
+    )!;
+    FetchAction reading(String path) => FetchAction(
+      WebFetch.readingWordText(
+        _site,
+        window: window,
+        path: WebPath.parse(path)!,
+        account: _account,
+      ),
+    );
+    const docPath = '/v1.0/drives/D/items/F:/a.docx:/content';
+
+    test("grants a read under a row consenting to it, carrying the row's "
+        'consent', () {
+      final grants = _grants(
+        version: _rulesVersion(
+          rules: [_fetchRow('read-doc', fileGrant(readsWordText: reads))],
+        ),
+      );
+      expect(
+        grants.onFetch(_trajectory, reading(docPath)),
+        isA<GrantFetchReadingWordText>()
+            .having((g) => g.by, 'by', _byRow('read-doc'))
+            .having((g) => g.reads, 'reads', reads)
+            .having((g) => g.rule, 'rule', const FollowsNoRedirect()),
+      );
+    });
+
+    test('refuses a read under a row that only fetches', () {
+      final grants = _grants(
+        version: _rulesVersion(rules: [_fetchRow('fetch-doc', fileGrant())]),
+      );
+      expect(
+        grants.onFetch(_trajectory, reading(docPath)),
+        _refusedNoRowCovers,
+      );
+    });
+
+    test('refuses a plain fetch under a row that reads Word text, so the '
+        'whole document never comes back', () {
+      final grants = _grants(
+        version: _rulesVersion(
+          rules: [_fetchRow('read-doc', fileGrant(readsWordText: reads))],
+        ),
+      );
+      expect(
+        grants.onFetch(_trajectory, _fetch(_site, docPath)),
+        _refusedNoRowCovers,
+      );
+    });
+
+    test('refuses a read of a path outside the row\'s pattern', () {
+      final grants = _grants(
+        version: _rulesVersion(
+          rules: [_fetchRow('read-doc', fileGrant(readsWordText: reads))],
+        ),
+      );
+      expect(
+        grants.onFetch(
+          _trajectory,
+          reading('/v1.0/drives/D/items/OTHER/content'),
         ),
         _refusedNoRowCovers,
       );
