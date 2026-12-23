@@ -471,12 +471,21 @@ Object? _decisionToJson(Decision decision) {
     AllowedWrite(:final file, by: final allowedBy) => {
       'write': {'file': file.toJson(), ...by(allowedBy), ...reliedOn()},
     },
-    AllowedRun(:final program, :final args, :final file, by: final allowedBy) =>
+    AllowedRun(
+      :final program,
+      :final args,
+      :final file,
+      :final stdout,
+      :final timeLimit,
+      by: final allowedBy,
+    ) =>
       {
         'run': {
           'program': program.value,
           'args': args.toJson(),
           'file': file.toJson(),
+          'stdout': stdout.toJson(),
+          if (timeLimit case final limit?) 'timeLimit': limit.toJson(),
           ...by(allowedBy),
           ...reliedOn(),
         },
@@ -507,7 +516,12 @@ Object? _decisionToJson(Decision decision) {
       'fetch': {
         'request': granted.fetch.toJson(),
         'redirects': encodeRedirectRule(granted.request.redirects),
-        'keeps': encodeResponseBodyRule(granted.request.keeps),
+        ...switch (granted.request.savesToFile) {
+          GrantedFileSave(:final consent, :final suit) => {
+            'savesToFile': {'mostBytes': consent.mostBytes, 'suit': suit.name},
+          },
+          null => {'keeps': encodeResponseBodyRule(granted.request.keeps)},
+        },
         ...by(granted.by),
         ...reliedOn(),
       },

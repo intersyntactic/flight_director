@@ -180,12 +180,16 @@ final class AllowedWrite extends Allow<Wrote> {
   Object? _outputToJson(Wrote output) => output.toJson();
 }
 
-/// A run of [program] with [args], starting the program at [file].
+/// A run of [program] with [args], starting the program at [file], its
+/// stdout going where [stdout] says and stopped after [timeLimit], or the
+/// driver's own limit when null: both the rules row's, never the args'.
 final class AllowedRun extends Allow<RunResult> {
   AllowedRun._(
     this.program,
     this.args, {
     required this.file,
+    required this.stdout,
+    required this.timeLimit,
     required this.by,
     required this.driver,
     required DateTime validUntil,
@@ -198,6 +202,8 @@ final class AllowedRun extends Allow<RunResult> {
     ProgramName program,
     Args args, {
     required ProgramsFolder programsIn,
+    required StdoutRoute stdout,
+    required RunTimeLimit? timeLimit,
     required AllowedRunBy by,
     required ProgramDriver driver,
     required DateTime validUntil,
@@ -206,6 +212,8 @@ final class AllowedRun extends Allow<RunResult> {
     program,
     args,
     file: programsIn.fileFor(program),
+    stdout: stdout,
+    timeLimit: timeLimit,
     by: by,
     driver: driver,
     validUntil: validUntil,
@@ -218,6 +226,8 @@ final class AllowedRun extends Allow<RunResult> {
   /// The file the driver starts: its executor's first argument, as given.
   /// Always the file [program] names, in the folder the ruling gave.
   final AbsoluteProgramPath file;
+  final StdoutRoute stdout;
+  final RunTimeLimit? timeLimit;
   final AllowedRunBy by;
 
   @override
@@ -413,6 +423,28 @@ final class GrantedFetch {
     ResponseBodyRule keeps,
     AllowedByRowOrPerson by,
   ) => switch (GrantedRequest.under(fetch.asRequest, rule, keeps: keeps)) {
+    final bound? => GrantedFetch._(fetch, bound, by),
+    null => null,
+  };
+
+  /// [fetch], which saves its body to a file, bound to [rule] under the
+  /// row's cap [saves], saving into [suit]'s fetched files; null when
+  /// [fetch] saves no file or [GrantedRequest.savingToFile] refuses the
+  /// rule. The only way a grant saves a file.
+  static GrantedFetch? savingToFile(
+    WebFetch fetch,
+    RedirectRule rule,
+    SavesBodyToFile saves,
+    NumberedSuit suit,
+    AllowedByRowOrPerson by,
+  ) => switch (fetch.keepTo == null
+      ? null
+      : GrantedRequest.savingToFile(
+          fetch.asRequest,
+          rule,
+          saves: saves,
+          suit: suit,
+        )) {
     final bound? => GrantedFetch._(fetch, bound, by),
     null => null,
   };

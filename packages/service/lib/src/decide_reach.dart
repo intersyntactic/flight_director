@@ -12,7 +12,7 @@ import 'package:is_driver_unit_take_loop/is_driver_unit_take_loop.dart'
     show ModelDriver, UnitRun;
 import 'package:is_flight_director_deciding/is_flight_director_deciding.dart';
 import 'package:is_flight_director_entries/is_flight_director_entries.dart';
-import 'package:is_flight_rules/is_flight_rules.dart' hide SendsBuiltFile;
+import 'package:is_flight_rules/is_flight_rules.dart';
 import 'package:is_account_vocabulary/is_account_vocabulary.dart' show Account;
 import 'package:is_node_vocabulary/is_node_vocabulary.dart'
     show EntryId, TrajectoryId;
@@ -133,12 +133,23 @@ final class GrantsReaches {
   WriteRuling onWrite(TrajectoryId trajectory, WriteAction action) =>
       const Refuse(RefusedByRules('no file driver on this machine'));
 
-  /// A run of a program [trajectory]'s makeup allows, from the folder
-  /// [suit]'s program driver serves.
+  /// A run of a program both [trajectory]'s makeup and a rules row allow,
+  /// with those args, from the folder [suit]'s program driver serves. The
+  /// row says where its stdout goes and how long it may take.
   RunRuling onRun(TrajectoryId trajectory, Suit suit, RunAction action) {
     final makeup = _makeupOf[trajectory]!;
     if (!makeup.allowsProgram(action.program)) {
       return Refuse(RefusedByRules('not granted: runs ${action.program}'));
+    }
+    final rulesVersion = _rulesVersion;
+    if (rulesVersion == null) return const Refuse(NoRulesEntry());
+    final grant = rulesVersion.runGrantFor(
+      action.program,
+      action.args,
+      at: _atOf[trajectory],
+    );
+    if (grant == null) {
+      return Refuse(NoRowCovers(rules: rulesVersion.entry));
     }
     final folder = _programsServedFor[suit]?.folder;
     if (folder == null) {
@@ -147,8 +158,11 @@ final class GrantsReaches {
       );
     }
     return GrantRun(
-      by: AllowedByMakeup(admission: _admissionOf[trajectory]!),
+      by: AllowedByRow(grant.row, rules: rulesVersion.entry),
       programsIn: folder,
+      stdout: grant.stdout,
+      timeLimit: grant.timeLimit,
+      reliedOn: [rulesVersion.entry],
     );
   }
 
@@ -250,9 +264,7 @@ WebRequestsRuling _grantEachWebRequest(
       ruledFor[request] = (
         rule: const FollowsNoRedirect(),
         keeps: grant.keeps,
-        // Both packages cap 1 to 16 MiB, until flight_rules takes
-        // web_request's type.
-        sends: SendsBuiltFile.upTo(grant.sendsBuiltFile.mostBytes)!,
+        sends: grant.sendsBuiltFile,
         by: AllowedByRow(grant.row, rules: rulesVersion.entry),
       );
       continue;
@@ -315,7 +327,29 @@ FetchRuling _grantFetch(
   RulesVersion rulesVersion,
   ProposedRequest fetch, {
   required TrajectoryAddress? at,
-}) => _grantPlainFetch(rulesVersion, fetch, at: at);
+}) => fetch.keepTo == null
+    ? _grantPlainFetch(rulesVersion, fetch, at: at)
+    : switch (rulesVersion.savingToFileGrantFor(
+        fetch.origin,
+        fetch.path,
+        _goesAs(fetch),
+        pooled: const {},
+        at: at,
+      )) {
+        null => Refuse(NoRowCovers(rules: rulesVersion.entry)),
+        (
+          :final row,
+          version: _,
+          :final redirects,
+          redirectRows: _,
+          :final saves,
+        ) =>
+          GrantFetchSavingToFile(
+            rule: redirects,
+            saves: saves,
+            by: AllowedByRow(row, rules: rulesVersion.entry),
+          ),
+      };
 
 FetchRuling _grantPlainFetch(
   RulesVersion rulesVersion,

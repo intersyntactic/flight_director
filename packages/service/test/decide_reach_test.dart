@@ -13,9 +13,6 @@ import 'package:is_action_vocabulary/is_action_vocabulary.dart'
         RunAction,
         WriteAction;
 import 'package:is_content_id/is_content_id.dart' show ObjectId;
-import 'package:is_flight_rules/is_flight_rules.dart'
-    as rules
-    show SendsBuiltFile;
 import 'package:is_driver_unit_take_loop/is_driver_unit_take_loop.dart'
     show UnitRun;
 import 'package:is_conversation_vocabulary/is_conversation_vocabulary.dart'
@@ -469,11 +466,73 @@ void main() {
     });
   });
 
+  group('GrantsReaches.onFetch saving to a file', () {
+    final pattern = PathPattern.parse(
+      '/v1.0/drives/D/items/F:/{name}:/content',
+    )!;
+    final saves = SavesBodyToFile.upTo(4096)!;
+    GrantToFetch fileGrant({SavesBodyToFile? savesToFile}) => GrantToFetch(
+      FromPathsMatching.of(_site, [pattern])!,
+      GoesAsAccount(_account),
+      keeps: _keepsWholeBody,
+      savesToFile: savesToFile,
+    );
+    const docPath = '/v1.0/drives/D/items/F:/a.docx:/content';
+    FetchAction toFile(String path) => FetchAction(
+      WebFetch.toFile(_site, path: WebPath.parse(path)!, account: _account),
+    );
+
+    test("grants a fetch to a file under a row that saves one, with the row's "
+        'cap', () {
+      final grants = _grants(
+        version: _rulesVersion(
+          rules: [_fetchRow('save-doc', fileGrant(savesToFile: saves))],
+        ),
+      );
+      expect(
+        grants.onFetch(_trajectory, toFile(docPath)),
+        isA<GrantFetchSavingToFile>()
+            .having((g) => g.by, 'by', _byRow('save-doc'))
+            .having((g) => g.saves, 'saves', saves)
+            .having((g) => g.rule, 'rule', const FollowsNoRedirect()),
+      );
+    });
+
+    test('refuses a fetch to a file under a row that only fetches, and a '
+        'plain fetch under a row that saves', () {
+      expect(
+        _grants(
+          version: _rulesVersion(rules: [_fetchRow('fetch-doc', fileGrant())]),
+        ).onFetch(_trajectory, toFile(docPath)),
+        _refusedNoRowCovers,
+      );
+      expect(
+        _grants(
+          version: _rulesVersion(
+            rules: [_fetchRow('save-doc', fileGrant(savesToFile: saves))],
+          ),
+        ).onFetch(_trajectory, _fetch(_site, docPath)),
+        _refusedNoRowCovers,
+      );
+    });
+
+    test("refuses a fetch to a file outside the row's pattern", () {
+      expect(
+        _grants(
+          version: _rulesVersion(
+            rules: [_fetchRow('save-doc', fileGrant(savesToFile: saves))],
+          ),
+        ).onFetch(_trajectory, toFile('/v1.0/drives/D/items/OTHER/content')),
+        _refusedNoRowCovers,
+      );
+    });
+  });
+
   group('GrantsReaches.onWebRequests sending a built file', () {
     final docx = ContentType.parse(
       'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
     )!;
-    final cap = rules.SendsBuiltFile.upTo(100000)!;
+    final cap = SendsBuiltFile.upTo(100000)!;
     final keepsId = KeepsJsonFields(
       JsonFieldsToKeep.of({JsonFieldName.parse('id')!: const KeptScalar()})!,
     );
@@ -652,24 +711,124 @@ void main() {
     final folder = ProgramsFolder.parse('/opt/programs')!;
     RunAction run(ProgramName program) => RunAction(program, Args.parse([])!);
     final runningDrawing = run(drawing);
+    MayRunProgram runRow(
+      ProgramName program, {
+      StdinRule stdin = const TakesNoStdin(),
+      List<WholeNumberFlag> flags = const [],
+      StdoutRoute stdout = const StdoutToOutcome(),
+      RunTimeLimit? timeLimit,
+    }) => MayRunProgram(
+      name: _rule('run-${program.value.replaceAll('_', '-')}'),
+      where: const Anywhere(),
+      grant: GrantToRunProgram.of(
+        program: program,
+        stdin: stdin,
+        flags: flags,
+        stdout: stdout,
+        timeLimit: timeLimit,
+      )!,
+    );
+    final drawingRules = _rulesVersion(rules: [runRow(drawing)]);
 
-    test('a run is granted by the makeup for a program it lists in '
-        'programsItMayRun, from the folder its suit\'s program driver '
-        'serves, naming the admission', () {
-      final grants = _grants(makeup: _makeup(programsItMayRun: [drawing]))
+    test('a run is granted by the row for a program the makeup also lists '
+        "in programsItMayRun, from the folder its suit's program driver "
+        "serves, with the row's stdout and time limit", () {
+      final reader = ProgramName.parse('docx_to_text')!;
+      final window = StdoutToTextWindow.upTo(20000)!;
+      final limit = RunTimeLimit.of(const Duration(seconds: 30))!;
+      final grants = _grants(
+        makeup: _makeup(programsItMayRun: [reader]),
+        version: _rulesVersion(
+          rules: [
+            runRow(
+              reader,
+              stdin: const TakesFetchedFile(),
+              flags: [WholeNumberFlag.of('--max-chars', from: 1, to: 20000)!],
+              stdout: window,
+              timeLimit: limit,
+            ),
+          ],
+        ),
+      )..noteProgramDriverServing(_suit1Driver, _runA, folder);
+      final fetched = FetchedFileStdin(ObjectId.of(Uint8List.fromList([7])));
+      expect(
+        grants.onRun(
+          _trajectory,
+          suitNumbered(1),
+          RunAction(
+            reader,
+            Args.parse(['--max-chars', '5000'], stdin: fetched)!,
+          ),
+        ),
+        isA<GrantRun>()
+            .having((g) => g.by, 'by', _byRow('run-docx-to-text'))
+            .having((g) => g.stdout, 'stdout', isA<StdoutToTextWindow>())
+            .having((g) => g.timeLimit, 'timeLimit', limit)
+            .having((g) => g.programsIn, 'programsIn', folder),
+      );
+      // Over the row's bound, or another stdin: the row refuses.
+      expect(
+        grants.onRun(
+          _trajectory,
+          suitNumbered(1),
+          RunAction(
+            reader,
+            Args.parse(['--max-chars', '20001'], stdin: fetched)!,
+          ),
+        ),
+        _refusedNoRowCovers,
+      );
+      expect(
+        grants.onRun(
+          _trajectory,
+          suitNumbered(1),
+          RunAction(
+            reader,
+            Args.parse(['--max-chars', '5000'], stdin: TextStdin.parse('x')!)!,
+          ),
+        ),
+        _refusedNoRowCovers,
+      );
+    });
+
+    test('a run the makeup lists but no row covers is refused, and one a row '
+        'covers but the makeup omits is refused', () {
+      final listedOnly = _grants(
+        makeup: _makeup(programsItMayRun: [drawing]),
+        version: _rulesVersion(),
+      )..noteProgramDriverServing(_suit1Driver, _runA, folder);
+      expect(
+        listedOnly.onRun(_trajectory, suitNumbered(1), runningDrawing),
+        _refusedNoRowCovers,
+      );
+      final rowOnly = _grants(makeup: _makeup(), version: drawingRules)
         ..noteProgramDriverServing(_suit1Driver, _runA, folder);
+      expect(
+        rowOnly.onRun(_trajectory, suitNumbered(1), runningDrawing),
+        isA<Refuse>().having((r) => r.reason.why, 'why', contains('drawing')),
+      );
+    });
+
+    test('a run is granted from the folder its suit\'s program driver '
+        'serves, naming the row', () {
+      final grants = _grants(
+        makeup: _makeup(programsItMayRun: [drawing]),
+        version: drawingRules,
+      )..noteProgramDriverServing(_suit1Driver, _runA, folder);
       expect(
         grants.onRun(_trajectory, suitNumbered(1), run(drawing)),
         isA<GrantRun>()
-            .having((g) => g.by, 'by', AllowedByMakeup(admission: _admission))
+            .having((g) => g.by, 'by', _byRow('run-teams-post-drawing'))
             .having((g) => g.programsIn, 'programsIn', folder),
       );
     });
 
     test('a run is refused, naming the program, for one not in '
         'programsItMayRun', () {
-      final grants = _grants(makeup: _makeup(programsItMayRun: [drawing]))
-        ..noteProgramDriverServing(_suit1Driver, _runA, folder);
+      final grants = _grants(
+        makeup: _makeup(programsItMayRun: [drawing]),
+        version: drawingRules,
+      )..noteProgramDriverServing(_suit1Driver, _runA, folder);
       expect(
         grants.onRun(
           _trajectory,
@@ -681,7 +840,10 @@ void main() {
     });
 
     test('a run is refused while no program driver serves its suit', () {
-      final grants = _grants(makeup: _makeup(programsItMayRun: [drawing]));
+      final grants = _grants(
+        makeup: _makeup(programsItMayRun: [drawing]),
+        version: drawingRules,
+      );
       expect(
         grants.onRun(_trajectory, suitNumbered(1), run(drawing)),
         isA<Refuse>().having(
@@ -694,9 +856,13 @@ void main() {
 
     test('a run is refused once the program driver process serving its suit '
         'stops', () {
-      final grants = _grants(makeup: _makeup(programsItMayRun: [drawing]))
-        ..noteProgramDriverServing(_suit1Driver, _runA, folder)
-        ..noteProgramDriverStopped(_suit1Driver, _runA);
+      final grants =
+          _grants(
+              makeup: _makeup(programsItMayRun: [drawing]),
+              version: drawingRules,
+            )
+            ..noteProgramDriverServing(_suit1Driver, _runA, folder)
+            ..noteProgramDriverStopped(_suit1Driver, _runA);
       expect(
         grants.onRun(_trajectory, suitNumbered(1), runningDrawing),
         isA<Refuse>().having(
@@ -708,10 +874,14 @@ void main() {
     });
 
     test("a stop of an earlier run doesn't end a newer run's serving", () {
-      final grants = _grants(makeup: _makeup(programsItMayRun: [drawing]))
-        ..noteProgramDriverServing(_suit1Driver, _runA, folder)
-        ..noteProgramDriverServing(_suit1Driver, _runB, folder)
-        ..noteProgramDriverStopped(_suit1Driver, _runA);
+      final grants =
+          _grants(
+              makeup: _makeup(programsItMayRun: [drawing]),
+              version: drawingRules,
+            )
+            ..noteProgramDriverServing(_suit1Driver, _runA, folder)
+            ..noteProgramDriverServing(_suit1Driver, _runB, folder)
+            ..noteProgramDriverStopped(_suit1Driver, _runA);
       expect(
         grants.onRun(_trajectory, suitNumbered(1), runningDrawing),
         isA<GrantRun>(),
@@ -721,12 +891,15 @@ void main() {
     test("another agency's program driver serving the same suit number "
         'says nothing about this agency\'s suit', () {
       final otherAgency = Agency.parse('other')!;
-      final grants = _grants(makeup: _makeup(programsItMayRun: [drawing]))
-        ..noteProgramDriverServing(
-          ProgramDriverUser.of(NumberedSuit.of(otherAgency, 1)!),
-          _runA,
-          folder,
-        );
+      final grants =
+          _grants(
+            makeup: _makeup(programsItMayRun: [drawing]),
+            version: drawingRules,
+          )..noteProgramDriverServing(
+            ProgramDriverUser.of(NumberedSuit.of(otherAgency, 1)!),
+            _runA,
+            folder,
+          );
       expect(
         grants.onRun(_trajectory, suitNumbered(1), run(drawing)),
         isA<Refuse>(),

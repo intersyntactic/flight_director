@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.16.0
+
+- On is_flight_rules ^0.33.0, is_web_request_vocabulary ^0.14.0 and
+  is_program_request_vocabulary ^0.8.0. Text reads and built bodies are
+  gone.
+- A run needs both the trajectory's makeup and a `runProgram` row
+  (`runGrantFor`), which checks the args and stdin and sets where stdout
+  goes and how long the run may take. It is attributed to the row.
+- A fetch to a file is granted only under a fetch row carrying
+  `savesToFile` (`savingToFileGrantFor`).
+- A `BuiltFile` body is looked up only among `createFromBuiltFile` rows
+  (`createFromBuiltFileGrantFor`, PUT only), refused going as anyone but the
+  row's account, and sent following no redirect.
+- On a root suit, whose folders outlive its trajectories, a fetch to a
+  file, a built-file send, and a run reading a fetched file or writing a
+  built file are each refused.
+
 ## 0.15.0
 
 - On is_flight_rules ^0.32.2 and is_web_request_vocabulary ^0.13.2.

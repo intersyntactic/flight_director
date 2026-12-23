@@ -90,7 +90,16 @@ Allow<Object> _allowFromJson(Object? raw, AllowHead head, String field) {
           reliedOn: reliedOn,
         );
       case _AllowCase.run:
-        exactly(const {'program', 'args', 'file', 'by', 'reliedOn'});
+        final limited = json.has('timeLimit');
+        exactly({
+          'program',
+          'args',
+          'file',
+          'stdout',
+          if (limited) 'timeLimit',
+          'by',
+          'reliedOn',
+        });
         final program =
             ProgramName.parse(json.string('program')) ??
             (throw FormatException('$at.program: not a program'));
@@ -105,6 +114,16 @@ Allow<Object> _allowFromJson(Object? raw, AllowHead head, String field) {
           program,
           _namingField(_fromPlain(Args.fromJson))(json.raw('args'), '$at.args'),
           file: file,
+          stdout: _at(
+            '$at.stdout',
+            () => StdoutRoute.fromJson(json.value('stdout')),
+          ),
+          timeLimit: limited
+              ? _at(
+                  '$at.timeLimit',
+                  () => RunTimeLimit.fromJson(json.value('timeLimit')),
+                )
+              : null,
           by: switch (AllowedBy.fromJson(json.raw('by'), '$at.by')) {
             final AllowedRunBy by => by,
             AllowedByStartingModel() => throw FormatException(
@@ -166,12 +185,40 @@ Allow<Object> _allowFromJson(Object? raw, AllowHead head, String field) {
         final fetch = WebFetch.fromJson(json.value('request'));
         final redirects = decodeRedirectRule(json.value('redirects'));
         final by = _rowOrPersonRequired(json.raw('by'), '$at.by');
-        exactly(const {'request', 'redirects', 'keeps', 'by', 'reliedOn'});
-        final keeps = decodeResponseBodyRule(json.value('keeps'));
-        if (!keeps.pairsWith(fetch.keep)) {
-          throw FormatException('$at.keeps: can not be granted to its fetch');
+        // A fetch to a file is granted under the row's cap on the file and
+        // the suit it saves into, never under a keep rule, and the other
+        // way round.
+        final GrantedFetch? granted;
+        if (fetch.keepTo == null) {
+          exactly(const {'request', 'redirects', 'keeps', 'by', 'reliedOn'});
+          final keeps = decodeResponseBodyRule(json.value('keeps'));
+          if (!keeps.pairsWith(fetch.keep)) {
+            throw FormatException('$at.keeps: can not be granted to its fetch');
+          }
+          granted = GrantedFetch.of(fetch, redirects, keeps, by);
+        } else {
+          exactly(const {
+            'request',
+            'redirects',
+            'savesToFile',
+            'by',
+            'reliedOn',
+          });
+          final (:mostBytes, :suit) = _fileGrantFromJson(
+            json.raw('savesToFile'),
+            '$at.savesToFile',
+          );
+          granted = GrantedFetch.savingToFile(
+            fetch,
+            redirects,
+            SavesBodyToFile.upTo(mostBytes) ??
+                (throw FormatException(
+                  '$at.savesToFile.mostBytes: not a cap of 1 to 16 MiB',
+                )),
+            suit,
+            by,
+          );
         }
-        final granted = GrantedFetch.of(fetch, redirects, keeps, by);
         return AllowedFetch._(
           granted ??
               (throw FormatException(
@@ -305,26 +352,38 @@ T _at<T>(String field, T Function() read) {
 
 /// [json] as an object at [field], for a value a codec hands over
 /// undecoded.
-/// A built file's send as an allow writes it: the row's cap, `mostBytes`,
-/// and the numbered suit whose built files it may send, `suit`.
-({SendsBuiltFile consent, NumberedSuit suit}) _sendsBuiltFileFromJson(
+/// A file grant as an allow writes it: the row's cap, `mostBytes`, and the
+/// numbered suit whose files it saves or sends, `suit`.
+({int mostBytes, NumberedSuit suit}) _fileGrantFromJson(
   Object? raw,
   String field,
 ) => _at(field, () {
   final json = _object(field, raw);
   _exactly(field, json, const {'mostBytes', 'suit'});
   return (
-    consent:
-        switch (json.raw('mostBytes')) {
-          final int most => SendsBuiltFile.upTo(most),
-          _ => null,
-        } ??
-        (throw FormatException('$field.mostBytes: not a cap of 1 to 16 MiB')),
+    mostBytes: switch (json.raw('mostBytes')) {
+      final int most => most,
+      _ => throw FormatException('$field.mostBytes: not a whole number'),
+    },
     suit:
         NumberedSuit.parse(json.string('suit')) ??
         (throw FormatException('$field.suit: not a numbered suit')),
   );
 });
+
+/// A built file's send as an allow writes it, as [_fileGrantFromJson] reads.
+({SendsBuiltFile consent, NumberedSuit suit}) _sendsBuiltFileFromJson(
+  Object? raw,
+  String field,
+) {
+  final (:mostBytes, :suit) = _fileGrantFromJson(raw, field);
+  return (
+    consent:
+        SendsBuiltFile.upTo(mostBytes) ??
+        (throw FormatException('$field.mostBytes: not a cap of 1 to 16 MiB')),
+    suit: suit,
+  );
+}
 
 JsonObject _object(String field, Object? json) =>
     JsonObject.parse(json) ?? (throw FormatException('$field: not an object'));

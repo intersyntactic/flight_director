@@ -114,6 +114,8 @@ List<(String, FlightDirectorDecisionOnAction)> eachCase() {
         AllowedRun.of(
           git,
           args,
+          stdout: const StdoutToOutcome(),
+          timeLimit: null,
           programsIn: binFolder,
           by: makeup,
           driver: ProgramDriver(ProgramDriverUser.of(suit)),
@@ -235,6 +237,8 @@ void main() {
     final run = AllowedRun.of(
       git,
       Args.parse([])!,
+      stdout: const StdoutToOutcome(),
+      timeLimit: null,
       programsIn: binFolder,
       by: makeup,
       driver: ProgramDriver(ProgramDriverUser.of(suit)),

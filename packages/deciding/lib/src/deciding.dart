@@ -8,8 +8,7 @@ import 'package:is_conversation_vocabulary/is_conversation_vocabulary.dart';
 import 'package:is_driver_unit_take_loop/is_driver_unit_take_loop.dart'
     show FileDriver, ModelDriver, ProgramDriver;
 import 'package:is_flight_director_entries/is_flight_director_entries.dart';
-// flight_rules' own SendsBuiltFile is hidden until it takes web_request's.
-import 'package:is_flight_rules/is_flight_rules.dart' hide SendsBuiltFile;
+import 'package:is_flight_rules/is_flight_rules.dart';
 import 'package:is_logbook_vocabulary/is_logbook_vocabulary.dart' show Kind;
 import 'package:is_node_vocabulary/is_node_vocabulary.dart'
     show EntryId, TrajectoryId;
@@ -257,11 +256,33 @@ final class ProposalToDecide implements ReadToDecide {
       },
       RunAction(:final program, :final args) => switch (onRun(action)) {
         Refuse(:final reason, :final reliedOn) => deny(reason, reliedOn),
-        GrantRun(:final by, :final programsIn, :final reliedOn) =>
+        // A root suit's folders outlive its trajectories, so a fetched file
+        // there could be another trajectory's, and a built file could be
+        // sent by the next one.
+        GrantRun(:final stdout, :final reliedOn)
+            when trajectory.suit is! NumberedSuit &&
+                (args.stdin is FetchedFileStdin ||
+                    stdout is StdoutToBuiltFile) =>
+          deny(
+            const RefusedByRules(
+              'a run reads a fetched file or writes a built file only in a '
+              'numbered suit',
+            ),
+            reliedOn,
+          ),
+        GrantRun(
+          :final by,
+          :final programsIn,
+          :final stdout,
+          :final timeLimit,
+          :final reliedOn,
+        ) =>
           AllowedRun.of(
             program,
             args,
             programsIn: programsIn,
+            stdout: stdout,
+            timeLimit: timeLimit,
             by: by,
             driver: programDriver,
             validUntil: validUntil,
@@ -336,6 +357,47 @@ final class ProposalToDecide implements ReadToDecide {
       },
       FetchAction(:final fetch) => switch (onFetch(action)) {
         Refuse(:final reason, :final reliedOn) => deny(reason, reliedOn),
+        // A fetch to a file is granted only under a row's cap on the file,
+        // and a plain fetch never under one.
+        GrantFetch(:final reliedOn) when fetch.keepTo != null => deny(
+          const RefusedByRules('a fetch to a file needs a row that saves one'),
+          reliedOn,
+        ),
+        GrantFetchSavingToFile(:final reliedOn) when fetch.keepTo == null =>
+          deny(const KeepRuleDoesNotFit(), reliedOn),
+        // A root suit's folders outlive its trajectories, so a file saved
+        // there could be read by the next one.
+        GrantFetchSavingToFile(:final reliedOn)
+            when trajectory.suit is! NumberedSuit =>
+          deny(
+            const RefusedByRules(
+              'a fetch saves a file only in a numbered suit',
+            ),
+            reliedOn,
+          ),
+        GrantFetchSavingToFile(
+          :final rule,
+          :final saves,
+          :final by,
+          :final reliedOn,
+        ) =>
+          switch (switch (trajectory.suit) {
+            final NumberedSuit suit => GrantedFetch.savingToFile(
+              fetch,
+              rule,
+              saves,
+              suit,
+              by,
+            ),
+            OneUser() => null,
+          }) {
+            final granted? => AllowedFetch.of(
+              granted,
+              validUntil: validUntil,
+              reliedOn: reliedOn,
+            ),
+            null => deny(const RedirectRuleDoesNotFit(), reliedOn),
+          },
         GrantFetch(:final keeps, :final reliedOn)
             when !keeps.pairsWith(fetch.keep) =>
           deny(const KeepRuleDoesNotFit(), reliedOn),
@@ -662,10 +724,19 @@ final class GrantRun implements RunRuling {
   const GrantRun({
     required this.by,
     required this.programsIn,
+    required this.stdout,
+    required this.timeLimit,
     this.reliedOn = const [],
   });
 
   final AllowedRunBy by;
+
+  /// Where the run's stdout goes, from the rules row.
+  final StdoutRoute stdout;
+
+  /// How long the run may take, from the rules row; null for the driver's
+  /// own limit.
+  final RunTimeLimit? timeLimit;
 
   /// The folder the run's program is started from: the file run is this
   /// folder and the proposal's program name, whatever a PATH search would
@@ -690,6 +761,24 @@ final class GrantWebRequests implements WebRequestsRuling {
   })
   Function(ProposedRequest request)
   ruleFor;
+
+  @override
+  final List<EntryId> reliedOn;
+}
+
+/// A fetch to a file allowed by [by], following [rule] and saving no more
+/// than the row's cap [saves].
+final class GrantFetchSavingToFile implements FetchRuling {
+  const GrantFetchSavingToFile({
+    required this.rule,
+    required this.saves,
+    required this.by,
+    this.reliedOn = const [],
+  });
+
+  final RedirectRule rule;
+  final SavesBodyToFile saves;
+  final AllowedByRowOrPerson by;
 
   @override
   final List<EntryId> reliedOn;

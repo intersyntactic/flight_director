@@ -152,8 +152,12 @@ final class _Rulings {
 
   static ReadRuling _grantRead(RelativePath _) => const GrantRead(by: null);
   static WriteRuling _grantWrite(WriteAction _) => const GrantWrite(by: null);
-  static RunRuling _grantRun(RunAction _) =>
-      GrantRun(by: const AllowedByPerson(), programsIn: _programsIn);
+  static RunRuling _grantRun(RunAction _) => GrantRun(
+    by: const AllowedByPerson(),
+    stdout: const StdoutToOutcome(),
+    timeLimit: null,
+    programsIn: _programsIn,
+  );
   static WebRequestsRuling _grantWebRequests(MakeWebRequestsAction _) =>
       GrantWebRequests(
         ruleFor: (_) => (

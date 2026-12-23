@@ -8,7 +8,7 @@ import 'package:is_action_vocabulary/is_action_vocabulary.dart';
 import 'package:is_content_id/is_content_id.dart' show ObjectId;
 import 'package:is_flight_director_deciding/is_flight_director_deciding.dart';
 import 'package:is_flight_director_entries/is_flight_director_entries.dart';
-import 'package:is_flight_rules/is_flight_rules.dart' hide SendsBuiltFile;
+import 'package:is_flight_rules/is_flight_rules.dart';
 import 'package:is_trajectory_os_user_vocabulary/is_trajectory_os_user_vocabulary.dart'
     show OneUser;
 import 'package:is_web_address_vocabulary/is_web_address_vocabulary.dart';
@@ -90,7 +90,11 @@ void main() {
       'trajectories', () {
     expect(
       _deniedFor(_decided(_sending(), sends: _cap, on: OneUser.root)),
-      isA<RefusedByRules>(),
+      isA<RefusedByRules>().having(
+        (r) => r.why,
+        'why',
+        contains('numbered suit'),
+      ),
     );
   });
 

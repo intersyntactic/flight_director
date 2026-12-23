@@ -206,7 +206,14 @@ FlightDirectorDecisionOnAction decide(
   modelDriverOf: modelDriverOf ?? modelDrivers,
   onRead: (_) => read ?? const GrantRead(by: null),
   onWrite: (_) => GrantWrite(by: byRow),
-  onRun: (_) => run ?? GrantRun(by: makeup, programsIn: binFolder),
+  onRun: (_) =>
+      run ??
+      GrantRun(
+        by: makeup,
+        stdout: const StdoutToOutcome(),
+        timeLimit: null,
+        programsIn: binFolder,
+      ),
   onWebRequests: (_) =>
       web ??
       GrantWebRequests(
@@ -356,6 +363,8 @@ void main() {
         proposalOf(RunAction(ls, Args.parse(['-l'])!)),
         run: GrantRun(
           by: makeup,
+          stdout: const StdoutToOutcome(),
+          timeLimit: null,
           programsIn: ProgramsFolder.parse('/opt/suits/r12/programs')!,
         ),
       );

@@ -57,6 +57,8 @@ bool _allowed(String target) {
       'is_outcome_vocabulary',
       'is_program_request_vocabulary',
       'is_relative_path_vocabulary',
+      // Only for NumberedSuit, which a file grant names.
+      'is_trajectory_os_user_vocabulary',
       'is_web_request_vocabulary',
     }.contains(uri.pathSegments.first),
     '' => !uri.isAbsolute && !uri.pathSegments.contains('..'),
