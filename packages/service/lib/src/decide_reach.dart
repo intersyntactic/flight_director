@@ -23,7 +23,12 @@ import 'package:is_relative_path_vocabulary/is_relative_path_vocabulary.dart'
 import 'package:is_trajectory_os_user_vocabulary/is_trajectory_os_user_vocabulary.dart'
     show Agency, ProgramDriverUser, Suit;
 import 'package:is_web_request_vocabulary/is_web_request_vocabulary.dart'
-    show ProposedRequest, RedirectRule, ResponseBodyRule;
+    show
+        BuildsBody,
+        FollowsNoRedirect,
+        ProposedRequest,
+        RedirectRule,
+        ResponseBodyRule;
 
 /// The [FlightDirectorAllowedCallSettingsChoice] a trajectory's newest
 /// allowed choice was written as, and the entry itself: what
@@ -214,9 +219,34 @@ WebRequestsRuling _grantEachWebRequest(
   final ruledFor =
       Map<
         ProposedRequest,
-        ({RedirectRule rule, ResponseBodyRule keeps, AllowedByRowOrPerson by})
+        ({
+          RedirectRule rule,
+          ResponseBodyRule keeps,
+          BuildsBody? builds,
+          AllowedByRowOrPerson by,
+        })
       >.identity();
   for (final request in requests) {
+    // A body the driver builds is looked up only among the rows that
+    // create from one, which answer no other request.
+    if (request.body?.builtBy != null) {
+      final grant = rulesVersion.createFromBuiltBodyGrantFor(
+        request.origin,
+        request.path,
+        pooled: const {},
+        at: at,
+      );
+      if (grant == null || request.account != grant.account) {
+        return Refuse(NoRowCovers(rules: rulesVersion.entry));
+      }
+      ruledFor[request] = (
+        rule: const FollowsNoRedirect(),
+        keeps: grant.keeps,
+        builds: grant.buildsBody,
+        by: AllowedByRow(grant.row, rules: rulesVersion.entry),
+      );
+      continue;
+    }
     // ChangingRequests holds no GET, so every request here has a changing
     // method; one without is refused rather than looked up method-blind.
     final method = request.method.changing;
@@ -238,6 +268,7 @@ WebRequestsRuling _grantEachWebRequest(
     ruledFor[request] = (
       rule: grant.redirects,
       keeps: grant.keeps,
+      builds: null,
       by: AllowedByRow(grant.row, rules: rulesVersion.entry),
     );
   }
@@ -282,7 +313,7 @@ FetchRuling _grantFetch(
   required TrajectoryAddress? at,
 }) => fetch.readAs == null
     ? _grantPlainFetch(rulesVersion, fetch, at: at)
-    : switch (rulesVersion.readingWordTextGrantFor(
+    : switch (rulesVersion.readingTextGrantFor(
         fetch.origin,
         fetch.path,
         _goesAs(fetch),
@@ -297,7 +328,7 @@ FetchRuling _grantFetch(
           redirectRows: _,
           :final reads,
         ) =>
-          GrantFetchReadingWordText(
+          GrantFetchReadingText(
             rule: redirects,
             reads: reads,
             by: AllowedByRow(row, rules: rulesVersion.entry),

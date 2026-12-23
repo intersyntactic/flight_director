@@ -123,10 +123,12 @@ Allow<Object> _allowFromJson(Object? raw, AllowHead head, String field) {
             _at('$at.requests[$i]', () {
               final path = '$at.requests[$i]';
               final one = _object(path, r);
-              _exactly(path, one, const {
+              final builds = one.has('buildsBody');
+              _exactly(path, one, {
                 'request',
                 'redirects',
                 'keeps',
+                if (builds) 'buildsBody',
                 'by',
               });
               final request = decodeProposedRequest(one.value('request'));
@@ -140,12 +142,15 @@ Allow<Object> _allowFromJson(Object? raw, AllowHead head, String field) {
                 request: request,
                 rule: decodeRedirectRule(one.value('redirects')),
                 keeps: keeps,
+                builds: builds
+                    ? decodeBuildsBody(one.value('buildsBody'))
+                    : null,
                 by: _rowOrPersonRequired(one.raw('by'), '$path.by'),
               );
             }),
         ];
         return AllowedWebRequests._(
-          GrantedWebRequests.of(asked) ??
+          GrantedWebRequests.withBuiltBodies(asked) ??
               (throw FormatException(
                 '$at.requests: not changing requests each granted its '
                 'redirect rule',
@@ -158,7 +163,7 @@ Allow<Object> _allowFromJson(Object? raw, AllowHead head, String field) {
         final fetch = WebFetch.fromJson(json.value('request'));
         final redirects = decodeRedirectRule(json.value('redirects'));
         final by = _rowOrPersonRequired(json.raw('by'), '$at.by');
-        // A fetch that reads Word text is granted under the row's consent
+        // A fetch that reads text is granted under the row's consent
         // to read it, never under a keep rule, and the other way round.
         final GrantedFetch? granted;
         if (fetch.readAs == null) {
@@ -172,14 +177,14 @@ Allow<Object> _allowFromJson(Object? raw, AllowHead head, String field) {
           exactly(const {
             'request',
             'redirects',
-            'readsWordText',
+            'readsText',
             'by',
             'reliedOn',
           });
-          granted = GrantedFetch.readingWordText(
+          granted = GrantedFetch.readingText(
             fetch,
             redirects,
-            decodeReadsWordText(json.value('readsWordText')),
+            decodeReadsText(json.value('readsText')),
             by,
           );
         }

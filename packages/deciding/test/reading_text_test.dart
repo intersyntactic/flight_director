@@ -1,4 +1,4 @@
-// A fetch that keeps only a window of a Word document's text: granted only
+// A fetch that keeps only a window of a body's text: granted only
 // under a row's consent to read it, never wider than that consent, never
 // to a path other than the one it checked, and written so that a recorded
 // allow can't be turned into a plain fetch of the whole document.
@@ -16,30 +16,31 @@ import 'typed_allow_test.dart' hide main;
 
 final _graph = Origin.parse('https://graph.microsoft.com')!;
 final _docPath = WebPath.parse('/v1.0/drives/D/items/F:/a.docx:/content')!;
-final _reader = DocxModuleVersion.parse('0.3.0')!;
-final _otherReader = DocxModuleVersion.parse('0.4.0')!;
-final _consent = ReadsWordText.upTo(20000, readerVersion: _reader)!;
+final _reader = ProgramRelease.parse(
+  name: 'is_docx_module.text',
+  version: '0.3.0',
+)!;
+final _otherReader = ProgramRelease.parse(
+  name: 'is_docx_module.text',
+  version: '0.4.0',
+)!;
+final _consent = ReadsText.upTo(20000, reader: _reader)!;
 
-WordTextWindow _window({int maxChars = 5000, DocxModuleVersion? reader}) =>
-    WordTextWindow.of(
-      offset: 0,
-      maxChars: maxChars,
-      readerVersion: reader ?? _reader,
-    )!;
+TextWindow _window({int maxChars = 5000, ProgramRelease? reader}) =>
+    TextWindow.of(offset: 0, maxChars: maxChars, reader: reader ?? _reader)!;
 
-WebFetch _reading(WordTextWindow window) =>
-    WebFetch.readingWordText(_graph, window: window, path: _docPath);
+WebFetch _reading(TextWindow window) =>
+    WebFetch.readingText(_graph, window: window, path: _docPath);
 
 /// [fetch] as a proposal writes it, to change one field of.
 Map<String, Object?> _asWritten(WebFetch fetch) =>
     fetch.toJson()! as Map<String, Object?>; // cast-ok: toJson writes a map
 
-GrantFetchReadingWordText _readingGrant(ReadsWordText reads) =>
-    GrantFetchReadingWordText(
-      rule: const FollowsNoRedirect(),
-      reads: reads,
-      by: byRow,
-    );
+GrantFetchReadingText _readingGrant(ReadsText reads) => GrantFetchReadingText(
+  rule: const FollowsNoRedirect(),
+  reads: reads,
+  by: byRow,
+);
 
 DenialReason _deniedFor(FlightDirectorDecisionOnAction decided) =>
     switch (decided.decision) {
@@ -61,12 +62,12 @@ void main() {
       fetch: _readingGrant(_consent),
     );
     final granted = _allowedFetch(decided);
-    expect(granted.request.readsWordText, _consent);
+    expect(granted.request.readsText, _consent);
     expect(granted.request.proposed.readAs?.maxChars, 5000);
     expect(granted.request.proposed.keep, BodyToKeep.none);
 
     final back = _allowedFetch(historyOf(decided.toEntryBody()));
-    expect(back.request.readsWordText, _consent);
+    expect(back.request.readsText, _consent);
     expect(back.request.proposed.readAs?.maxChars, 5000);
   });
 
@@ -76,10 +77,10 @@ void main() {
       proposalOf(FetchAction(_reading(_window(maxChars: 20001)))),
       fetch: _readingGrant(_consent),
     );
-    expect(_deniedFor(decided), isA<WordTextWindowDoesNotFit>());
+    expect(_deniedFor(decided), isA<TextWindowDoesNotFit>());
     expect(
       _deniedFor(historyOf(decided.toEntryBody())),
-      isA<WordTextWindowDoesNotFit>(),
+      isA<TextWindowDoesNotFit>(),
     );
   });
 
@@ -89,10 +90,10 @@ void main() {
       proposalOf(FetchAction(_reading(_window(reader: _otherReader)))),
       fetch: _readingGrant(_consent),
     );
-    expect(_deniedFor(decided), isA<WordTextWindowDoesNotFit>());
+    expect(_deniedFor(decided), isA<TextWindowDoesNotFit>());
   });
 
-  test('a plain fetch grant never allows a read of Word text, and a read '
+  test('a plain fetch grant never allows a read of text, and a read '
       'grant never allows a plain fetch', () {
     final readUnderPlain = decide(
       proposalOf(FetchAction(_reading(_window()))),
@@ -102,7 +103,7 @@ void main() {
         by: AllowedByPerson(),
       ),
     );
-    expect(_deniedFor(readUnderPlain), isA<WordTextWindowDoesNotFit>());
+    expect(_deniedFor(readUnderPlain), isA<TextWindowDoesNotFit>());
 
     final plainUnderRead = decide(
       proposalOf(
@@ -162,7 +163,7 @@ void main() {
     final fetchCase =
         decisionJson(decided)['fetch']!
             as Map<String, Object?>; // cast-ok: as written
-    final withoutConsent = {...fetchCase}..remove('readsWordText');
+    final withoutConsent = {...fetchCase}..remove('readsText');
 
     expect(
       whyNot(
@@ -180,9 +181,7 @@ void main() {
         rewritten(decided, {
           'fetch': {
             ...fetchCase,
-            'readsWordText': encodeReadsWordText(
-              ReadsWordText.upTo(100, readerVersion: _reader)!,
-            ),
+            'readsText': encodeReadsText(ReadsText.upTo(100, reader: _reader)!),
           },
         }),
       ),

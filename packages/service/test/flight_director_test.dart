@@ -159,6 +159,7 @@ final class _Rulings {
         ruleFor: (_) => (
           rule: const FollowsNoRedirect(),
           keeps: const KeepsWholeBody(),
+          builds: null,
           by: _fakeRow,
         ),
       );

@@ -357,8 +357,8 @@ final class GrantedWebRequests {
   ) : requests = List.unmodifiable(requests);
 
   /// [asked], each request bound to its rule; null when they aren't
-  /// [ChangingRequests] or [GrantedRequest.under] refuses one. The one way
-  /// a grant is made, from a ruling or from the logbook.
+  /// [ChangingRequests] or [GrantedRequest.under] refuses one, which it
+  /// does for a body the driver builds. [withBuiltBodies] grants those.
   static GrantedWebRequests? of(
     List<
       ({
@@ -369,13 +369,48 @@ final class GrantedWebRequests {
       })
     >
     asked,
+  ) => withBuiltBodies([
+    for (final a in asked)
+      (
+        request: a.request,
+        rule: a.rule,
+        keeps: a.keeps,
+        builds: null,
+        by: a.by,
+      ),
+  ]);
+
+  /// [asked], each request bound to its rule; null when they aren't
+  /// [ChangingRequests] or one is refused: by [GrantedRequest.under], or,
+  /// for one with [builds], the row's consent to build its body, by
+  /// [GrantedRequest.sendingBuiltBody]. The one way a grant is made, from a
+  /// ruling or from the logbook.
+  static GrantedWebRequests? withBuiltBodies(
+    List<
+      ({
+        ProposedRequest request,
+        RedirectRule rule,
+        ResponseBodyRule keeps,
+        BuildsBody? builds,
+        AllowedByRowOrPerson by,
+      })
+    >
+    asked,
   ) {
     if (ChangingRequests.of([for (final a in asked) a.request]) == null) {
       return null;
     }
     final granted = <({GrantedRequest request, AllowedByRowOrPerson by})>[];
     for (final a in asked) {
-      final bound = GrantedRequest.under(a.request, a.rule, keeps: a.keeps);
+      final bound = switch (a.builds) {
+        null => GrantedRequest.under(a.request, a.rule, keeps: a.keeps),
+        final builds => GrantedRequest.sendingBuiltBody(
+          a.request,
+          a.rule,
+          builds: builds,
+          keeps: a.keeps,
+        ),
+      };
       if (bound == null) return null;
       granted.add((request: bound, by: a.by));
     }
@@ -404,23 +439,20 @@ final class GrantedFetch {
     null => null,
   };
 
-  /// [fetch], which reads a window of a Word document's text, bound to
+  /// [fetch], which reads a window of a body's text, bound to
   /// [rule] under the row's consent [reads]; null when [fetch] reads no
-  /// window, [reads] doesn't cover it, or [GrantedRequest.readingWordText]
-  /// refuses the rule. The only way a grant reads Word text.
-  static GrantedFetch? readingWordText(
+  /// window, [reads] doesn't cover it, or [GrantedRequest.readingText]
+  /// refuses the rule. The only way a grant reads text.
+  static GrantedFetch? readingText(
     WebFetch fetch,
     RedirectRule rule,
-    ReadsWordText reads,
+    ReadsText reads,
     AllowedByRowOrPerson by,
-  ) => switch (GrantedRequest.readingWordText(
-    fetch.asRequest,
-    rule,
-    reads: reads,
-  )) {
-    final bound? => GrantedFetch._(fetch, bound, by),
-    null => null,
-  };
+  ) =>
+      switch (GrantedRequest.readingText(fetch.asRequest, rule, reads: reads)) {
+        final bound? => GrantedFetch._(fetch, bound, by),
+        null => null,
+      };
 
   /// The fetch as asked: where, as whom, and what of the body to keep.
   final WebFetch fetch;

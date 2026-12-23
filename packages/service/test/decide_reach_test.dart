@@ -463,25 +463,24 @@ void main() {
     });
   });
 
-  group('GrantsReaches.onFetch reading Word text', () {
+  group('GrantsReaches.onFetch reading text', () {
     final pattern = PathPattern.parse(
       '/v1.0/drives/D/items/F:/{name}:/content',
     )!;
-    final readerVersion = DocxModuleVersion.parse('0.3.0')!;
-    final reads = ReadsWordText.upTo(20000, readerVersion: readerVersion)!;
-    GrantToFetch fileGrant({ReadsWordText? readsWordText}) => GrantToFetch(
+    final reader = ProgramRelease.parse(
+      name: 'is_docx_module.text',
+      version: '0.3.0',
+    )!;
+    final reads = ReadsText.upTo(20000, reader: reader)!;
+    GrantToFetch fileGrant({ReadsText? readsText}) => GrantToFetch(
       FromPathsMatching.of(_site, [pattern])!,
       GoesAsAccount(_account),
       keeps: _keepsWholeBody,
-      readsWordText: readsWordText,
+      readsText: readsText,
     );
-    final window = WordTextWindow.of(
-      offset: 0,
-      maxChars: 5000,
-      readerVersion: readerVersion,
-    )!;
+    final window = TextWindow.of(offset: 0, maxChars: 5000, reader: reader)!;
     FetchAction reading(String path) => FetchAction(
-      WebFetch.readingWordText(
+      WebFetch.readingText(
         _site,
         window: window,
         path: WebPath.parse(path)!,
@@ -494,12 +493,12 @@ void main() {
         'consent', () {
       final grants = _grants(
         version: _rulesVersion(
-          rules: [_fetchRow('read-doc', fileGrant(readsWordText: reads))],
+          rules: [_fetchRow('read-doc', fileGrant(readsText: reads))],
         ),
       );
       expect(
         grants.onFetch(_trajectory, reading(docPath)),
-        isA<GrantFetchReadingWordText>()
+        isA<GrantFetchReadingText>()
             .having((g) => g.by, 'by', _byRow('read-doc'))
             .having((g) => g.reads, 'reads', reads)
             .having((g) => g.rule, 'rule', const FollowsNoRedirect()),
@@ -516,11 +515,11 @@ void main() {
       );
     });
 
-    test('refuses a plain fetch under a row that reads Word text, so the '
+    test('refuses a plain fetch under a row that reads text, so the '
         'whole document never comes back', () {
       final grants = _grants(
         version: _rulesVersion(
-          rules: [_fetchRow('read-doc', fileGrant(readsWordText: reads))],
+          rules: [_fetchRow('read-doc', fileGrant(readsText: reads))],
         ),
       );
       expect(
@@ -532,13 +531,166 @@ void main() {
     test('refuses a read of a path outside the row\'s pattern', () {
       final grants = _grants(
         version: _rulesVersion(
-          rules: [_fetchRow('read-doc', fileGrant(readsWordText: reads))],
+          rules: [_fetchRow('read-doc', fileGrant(readsText: reads))],
         ),
       );
       expect(
         grants.onFetch(
           _trajectory,
           reading('/v1.0/drives/D/items/OTHER/content'),
+        ),
+        _refusedNoRowCovers,
+      );
+    });
+  });
+
+  group('GrantsReaches.onWebRequests creating from a built body', () {
+    final builder = ProgramRelease.parse(
+      name: 'is_docx_module.markdown_to_docx',
+      version: '0.4.0',
+    )!;
+    final docx = ContentType.parse(
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    )!;
+    final builds = BuildsBody.of(
+      builder: builder,
+      sends: docx,
+      method: ChangingMethod.put,
+      mostSourceBytes: 100000,
+    )!;
+    final keepsId = KeepsJsonFields(
+      JsonFieldsToKeep.of({JsonFieldName.parse('id')!: const KeptScalar()})!,
+    );
+    final createRow = MayCreateFromBuiltBody(
+      name: _rule('create-doc'),
+      where: const Anywhere(),
+      grant: GrantToCreateFromBuiltBody.of(
+        origin: _site,
+        patterns: [
+          PathPattern.parse('/v1.0/drives/D/items/F:/{name}:/content')!,
+        ],
+        account: _account,
+        buildsBody: builds,
+        keeps: keepsId,
+        refusesOverwriteBy: RefusesOverwriteBy.of(
+          QueryOptionName.parse('@microsoft.graph.conflictBehavior')!,
+          'fail',
+        )!,
+      )!,
+    );
+    const inFolder = '/v1.0/drives/D/items/F:/a.docx:/content';
+    const failing = '?%40microsoft.graph.conflictBehavior=fail';
+    ProposedRequest built(
+      String path, {
+      ChangingMethod method = ChangingMethod.put,
+      Account? account,
+    }) => ProposedRequest.change(
+      _site,
+      method: method,
+      path: WebPath.parse(path)!,
+      account: account ?? _account,
+      body: RequestBody.builtFrom(
+        '# Notes',
+        builder: builder,
+        contentType: docx,
+      ),
+      keep: BodyToKeep.text,
+    );
+    WebRequestsRuling ruled(ProposedRequest request, {List<Rule>? rules}) =>
+        _grants(version: _rulesVersion(rules: rules ?? [createRow]))
+            .onWebRequests(_trajectory, _makes([request]));
+
+    test("grants a built PUT that refuses to overwrite under the row, with "
+        "the row's consent to build it and no redirect", () {
+      final request = built('$inFolder$failing');
+      expect(
+        switch (ruled(request)) {
+          GrantWebRequests(:final ruleFor) => ruleFor(request),
+          Refuse(:final reason) => fail('refused: ${reason.why}'),
+        },
+        (
+          rule: const FollowsNoRedirect(),
+          keeps: keepsId,
+          builds: builds,
+          by: _byRow('create-doc'),
+        ),
+      );
+    });
+
+    test('refuses a PUT without the option that refuses an overwrite, or '
+        'with it saying replace or rename', () {
+      for (final query in [
+        '',
+        '?%40microsoft.graph.conflictBehavior=replace',
+        '?%40microsoft.graph.conflictBehavior=rename',
+      ]) {
+        expect(
+          ruled(built('$inFolder$query')),
+          _refusedNoRowCovers,
+          reason: query,
+        );
+      }
+    });
+
+    test('refuses the option given twice, in either order, and spelled '
+        'with @ rather than %40', () {
+      for (final query in [
+        '$failing&%40microsoft.graph.conflictBehavior=replace',
+        '?%40microsoft.graph.conflictBehavior=replace&'
+            '%40microsoft.graph.conflictBehavior=fail',
+        '$failing&%40microsoft.graph.conflictBehavior=fail',
+      ]) {
+        expect(
+          ruled(built('$inFolder$query')),
+          _refusedNoRowCovers,
+          reason: query,
+        );
+      }
+      // WebPath itself refuses the bare @, so no such proposal can be made.
+      expect(
+        WebPath.parse('$inFolder?@microsoft.graph.conflictBehavior=fail'),
+        isNull,
+      );
+    });
+
+    test("refuses a path outside the row's template: another folder, or an "
+        'upload session', () {
+      for (final path in [
+        '/v1.0/drives/D/items/OTHER:/a.docx:/content$failing',
+        '/v1.0/drives/D/items/F:/a.docx:/createUploadSession$failing',
+      ]) {
+        expect(ruled(built(path)), _refusedNoRowCovers, reason: path);
+      }
+    });
+
+    test("refuses a built PUT going as anyone but the row's account", () {
+      expect(
+        ruled(built('$inFolder$failing', account: Account.parse('someone')!)),
+        _refusedNoRowCovers,
+      );
+    });
+
+    test('refuses a plain PUT, with no builder, under the create row: that '
+        'row answers only built bodies', () {
+      final plain = ProposedRequest.change(
+        _site,
+        method: ChangingMethod.put,
+        path: WebPath.parse('$inFolder$failing')!,
+        account: _account,
+        body: RequestBody('raw bytes', docx),
+        keep: BodyToKeep.text,
+      );
+      expect(ruled(plain), _refusedNoRowCovers);
+    });
+
+    test('refuses a built body under a row that makes plain web requests '
+        'there', () {
+      expect(
+        ruled(
+          built('$inFolder$failing'),
+          rules: [
+            _webRequestsRow('drive', _grantRequestsTo(_site, '/v1.0/drives/')),
+          ],
         ),
         _refusedNoRowCovers,
       );
