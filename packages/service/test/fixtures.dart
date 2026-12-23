@@ -41,6 +41,8 @@ import 'package:is_trajectory_os_user_vocabulary/is_trajectory_os_user_vocabular
     show Agency, NumberedLoopUser, NumberedSuit;
 import 'package:is_web_address_vocabulary/is_web_address_vocabulary.dart'
     show AddressPrefix, Origin, PathPrefix;
+import 'package:is_web_request_vocabulary/is_web_request_vocabulary.dart'
+    show BuiltFile, RequestBody, TextRequestBody;
 
 /// The agency the tests' flight director decides for.
 final testAgency = Agency.parse('enspyr')!;
@@ -202,3 +204,11 @@ Entry proposalEntry(
 
 /// [entry]'s id as other packages name it.
 EntryId entryIdOf(Entry entry) => entry.entryId;
+
+/// The text a request sends; fails the test for a built file, which has none.
+extension TextOfRequestBody on RequestBody {
+  String get text => switch (this) {
+    TextRequestBody(:final text) => text,
+    BuiltFile() => throw StateError('a built file, not text'),
+  };
+}

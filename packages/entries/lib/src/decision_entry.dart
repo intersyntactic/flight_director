@@ -489,8 +489,14 @@ Object? _decisionToJson(Decision decision) {
               'request': encodeProposedRequest(r.request.proposed),
               'redirects': encodeRedirectRule(r.request.redirects),
               'keeps': encodeResponseBodyRule(r.request.keeps),
-              if (r.request.buildsBody case final builds?)
-                'buildsBody': encodeBuildsBody(builds),
+              if (r.request.sendsBuiltFile case GrantedFileSend(
+                :final consent,
+                :final suit,
+              ))
+                'sendsBuiltFile': {
+                  'mostBytes': consent.mostBytes,
+                  'suit': suit.name,
+                },
               ...by(r.by),
             },
         ],
@@ -501,10 +507,7 @@ Object? _decisionToJson(Decision decision) {
       'fetch': {
         'request': granted.fetch.toJson(),
         'redirects': encodeRedirectRule(granted.request.redirects),
-        ...switch (granted.request.readsText) {
-          final reads? => {'readsText': encodeReadsText(reads)},
-          null => {'keeps': encodeResponseBodyRule(granted.request.keeps)},
-        },
+        'keeps': encodeResponseBodyRule(granted.request.keeps),
         ...by(granted.by),
         ...reliedOn(),
       },

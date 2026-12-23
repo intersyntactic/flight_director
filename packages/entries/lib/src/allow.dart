@@ -357,41 +357,18 @@ final class GrantedWebRequests {
   ) : requests = List.unmodifiable(requests);
 
   /// [asked], each request bound to its rule; null when they aren't
-  /// [ChangingRequests] or [GrantedRequest.under] refuses one, which it
-  /// does for a body the driver builds. [withBuiltBodies] grants those.
+  /// [ChangingRequests] or one is refused: by [GrantedRequest.under], or,
+  /// for one with [sendsBuiltFile], the row's cap on the file and the
+  /// numbered suit whose built files it may send, by
+  /// [GrantedRequest.sendingBuiltFile]. The one way a grant is made, from a
+  /// ruling or from the logbook.
   static GrantedWebRequests? of(
     List<
       ({
         ProposedRequest request,
         RedirectRule rule,
         ResponseBodyRule keeps,
-        AllowedByRowOrPerson by,
-      })
-    >
-    asked,
-  ) => withBuiltBodies([
-    for (final a in asked)
-      (
-        request: a.request,
-        rule: a.rule,
-        keeps: a.keeps,
-        builds: null,
-        by: a.by,
-      ),
-  ]);
-
-  /// [asked], each request bound to its rule; null when they aren't
-  /// [ChangingRequests] or one is refused: by [GrantedRequest.under], or,
-  /// for one with [builds], the row's consent to build its body, by
-  /// [GrantedRequest.sendingBuiltBody]. The one way a grant is made, from a
-  /// ruling or from the logbook.
-  static GrantedWebRequests? withBuiltBodies(
-    List<
-      ({
-        ProposedRequest request,
-        RedirectRule rule,
-        ResponseBodyRule keeps,
-        BuildsBody? builds,
+        ({SendsBuiltFile consent, NumberedSuit suit})? sendsBuiltFile,
         AllowedByRowOrPerson by,
       })
     >
@@ -402,13 +379,14 @@ final class GrantedWebRequests {
     }
     final granted = <({GrantedRequest request, AllowedByRowOrPerson by})>[];
     for (final a in asked) {
-      final bound = switch (a.builds) {
+      final bound = switch (a.sendsBuiltFile) {
         null => GrantedRequest.under(a.request, a.rule, keeps: a.keeps),
-        final builds => GrantedRequest.sendingBuiltBody(
+        (:final consent, :final suit) => GrantedRequest.sendingBuiltFile(
           a.request,
           a.rule,
-          builds: builds,
+          sends: consent,
           keeps: a.keeps,
+          suit: suit,
         ),
       };
       if (bound == null) return null;
@@ -438,21 +416,6 @@ final class GrantedFetch {
     final bound? => GrantedFetch._(fetch, bound, by),
     null => null,
   };
-
-  /// [fetch], which reads a window of a body's text, bound to
-  /// [rule] under the row's consent [reads]; null when [fetch] reads no
-  /// window, [reads] doesn't cover it, or [GrantedRequest.readingText]
-  /// refuses the rule. The only way a grant reads text.
-  static GrantedFetch? readingText(
-    WebFetch fetch,
-    RedirectRule rule,
-    ReadsText reads,
-    AllowedByRowOrPerson by,
-  ) =>
-      switch (GrantedRequest.readingText(fetch.asRequest, rule, reads: reads)) {
-        final bound? => GrantedFetch._(fetch, bound, by),
-        null => null,
-      };
 
   /// The fetch as asked: where, as whom, and what of the body to keep.
   final WebFetch fetch;

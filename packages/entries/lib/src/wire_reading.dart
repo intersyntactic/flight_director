@@ -123,12 +123,12 @@ Allow<Object> _allowFromJson(Object? raw, AllowHead head, String field) {
             _at('$at.requests[$i]', () {
               final path = '$at.requests[$i]';
               final one = _object(path, r);
-              final builds = one.has('buildsBody');
+              final sends = one.has('sendsBuiltFile');
               _exactly(path, one, {
                 'request',
                 'redirects',
                 'keeps',
-                if (builds) 'buildsBody',
+                if (sends) 'sendsBuiltFile',
                 'by',
               });
               final request = decodeProposedRequest(one.value('request'));
@@ -142,15 +142,18 @@ Allow<Object> _allowFromJson(Object? raw, AllowHead head, String field) {
                 request: request,
                 rule: decodeRedirectRule(one.value('redirects')),
                 keeps: keeps,
-                builds: builds
-                    ? decodeBuildsBody(one.value('buildsBody'))
+                sendsBuiltFile: sends
+                    ? _sendsBuiltFileFromJson(
+                        one.raw('sendsBuiltFile'),
+                        '$path.sendsBuiltFile',
+                      )
                     : null,
                 by: _rowOrPersonRequired(one.raw('by'), '$path.by'),
               );
             }),
         ];
         return AllowedWebRequests._(
-          GrantedWebRequests.withBuiltBodies(asked) ??
+          GrantedWebRequests.of(asked) ??
               (throw FormatException(
                 '$at.requests: not changing requests each granted its '
                 'redirect rule',
@@ -163,31 +166,12 @@ Allow<Object> _allowFromJson(Object? raw, AllowHead head, String field) {
         final fetch = WebFetch.fromJson(json.value('request'));
         final redirects = decodeRedirectRule(json.value('redirects'));
         final by = _rowOrPersonRequired(json.raw('by'), '$at.by');
-        // A fetch that reads text is granted under the row's consent
-        // to read it, never under a keep rule, and the other way round.
-        final GrantedFetch? granted;
-        if (fetch.readAs == null) {
-          exactly(const {'request', 'redirects', 'keeps', 'by', 'reliedOn'});
-          final keeps = decodeResponseBodyRule(json.value('keeps'));
-          if (!keeps.pairsWith(fetch.keep)) {
-            throw FormatException('$at.keeps: can not be granted to its fetch');
-          }
-          granted = GrantedFetch.of(fetch, redirects, keeps, by);
-        } else {
-          exactly(const {
-            'request',
-            'redirects',
-            'readsText',
-            'by',
-            'reliedOn',
-          });
-          granted = GrantedFetch.readingText(
-            fetch,
-            redirects,
-            decodeReadsText(json.value('readsText')),
-            by,
-          );
+        exactly(const {'request', 'redirects', 'keeps', 'by', 'reliedOn'});
+        final keeps = decodeResponseBodyRule(json.value('keeps'));
+        if (!keeps.pairsWith(fetch.keep)) {
+          throw FormatException('$at.keeps: can not be granted to its fetch');
         }
+        final granted = GrantedFetch.of(fetch, redirects, keeps, by);
         return AllowedFetch._(
           granted ??
               (throw FormatException(
@@ -321,6 +305,27 @@ T _at<T>(String field, T Function() read) {
 
 /// [json] as an object at [field], for a value a codec hands over
 /// undecoded.
+/// A built file's send as an allow writes it: the row's cap, `mostBytes`,
+/// and the numbered suit whose built files it may send, `suit`.
+({SendsBuiltFile consent, NumberedSuit suit}) _sendsBuiltFileFromJson(
+  Object? raw,
+  String field,
+) => _at(field, () {
+  final json = _object(field, raw);
+  _exactly(field, json, const {'mostBytes', 'suit'});
+  return (
+    consent:
+        switch (json.raw('mostBytes')) {
+          final int most => SendsBuiltFile.upTo(most),
+          _ => null,
+        } ??
+        (throw FormatException('$field.mostBytes: not a cap of 1 to 16 MiB')),
+    suit:
+        NumberedSuit.parse(json.string('suit')) ??
+        (throw FormatException('$field.suit: not a numbered suit')),
+  );
+});
+
 JsonObject _object(String field, Object? json) =>
     JsonObject.parse(json) ?? (throw FormatException('$field: not an object'));
 

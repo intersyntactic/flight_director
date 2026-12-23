@@ -159,7 +159,7 @@ final class _Rulings {
         ruleFor: (_) => (
           rule: const FollowsNoRedirect(),
           keeps: const KeepsWholeBody(),
-          builds: null,
+          sends: null,
           by: _fakeRow,
         ),
       );
@@ -228,7 +228,7 @@ final class _FakeWebAddressPosts
       to.prefix.origin,
       method: ChangingMethod.post,
       path: WebPath.parse(to.prefix.pathPrefix.value)!,
-      body: RequestBody(content.text.value, ContentType.textPlain),
+      body: TextRequestBody.of(content.text.value, ContentType.textPlain)!,
     ),
   ];
 

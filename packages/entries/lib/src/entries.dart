@@ -9,7 +9,8 @@ import 'package:is_conversation_vocabulary/is_conversation_vocabulary.dart';
 import 'package:is_driver_unit_take_loop/is_driver_unit_take_loop.dart'
     show Driver, FileDriver, ModelDriver, ProgramDriver, WebDriver;
 import 'package:is_file_request_vocabulary/is_file_request_vocabulary.dart';
-import 'package:is_flight_rules/is_flight_rules.dart';
+// flight_rules' own SendsBuiltFile is hidden until it takes web_request's.
+import 'package:is_flight_rules/is_flight_rules.dart' hide SendsBuiltFile;
 import 'package:is_logbook_vocabulary/is_logbook_vocabulary.dart'
     show
         AllowHead,
@@ -24,6 +25,8 @@ import 'package:is_node_vocabulary/is_node_vocabulary.dart'
 import 'package:is_outcome_vocabulary/is_outcome_vocabulary.dart';
 import 'package:is_program_request_vocabulary/is_program_request_vocabulary.dart';
 import 'package:is_relative_path_vocabulary/is_relative_path_vocabulary.dart';
+import 'package:is_trajectory_os_user_vocabulary/is_trajectory_os_user_vocabulary.dart'
+    show NumberedSuit;
 import 'package:is_web_request_vocabulary/is_web_request_vocabulary.dart';
 
 part 'allow.dart';

@@ -12,7 +12,7 @@ import 'package:is_driver_unit_take_loop/is_driver_unit_take_loop.dart'
     show ModelDriver, UnitRun;
 import 'package:is_flight_director_deciding/is_flight_director_deciding.dart';
 import 'package:is_flight_director_entries/is_flight_director_entries.dart';
-import 'package:is_flight_rules/is_flight_rules.dart';
+import 'package:is_flight_rules/is_flight_rules.dart' hide SendsBuiltFile;
 import 'package:is_account_vocabulary/is_account_vocabulary.dart' show Account;
 import 'package:is_node_vocabulary/is_node_vocabulary.dart'
     show EntryId, TrajectoryId;
@@ -24,7 +24,8 @@ import 'package:is_trajectory_os_user_vocabulary/is_trajectory_os_user_vocabular
     show Agency, ProgramDriverUser, Suit;
 import 'package:is_web_request_vocabulary/is_web_request_vocabulary.dart'
     show
-        BuildsBody,
+        BuiltFile,
+        SendsBuiltFile,
         FollowsNoRedirect,
         ProposedRequest,
         RedirectRule,
@@ -222,17 +223,24 @@ WebRequestsRuling _grantEachWebRequest(
         ({
           RedirectRule rule,
           ResponseBodyRule keeps,
-          BuildsBody? builds,
+          SendsBuiltFile? sends,
           AllowedByRowOrPerson by,
         })
       >.identity();
   for (final request in requests) {
-    // A body the driver builds is looked up only among the rows that
-    // create from one, which answer no other request.
-    if (request.body?.builtBy != null) {
-      final grant = rulesVersion.createFromBuiltBodyGrantFor(
+    // ChangingRequests holds no GET, so every request here has a changing
+    // method; one without is refused rather than looked up method-blind.
+    final method = request.method.changing;
+    if (method == null) {
+      return Refuse(NoRowCovers(rules: rulesVersion.entry));
+    }
+    // A built file is looked up only among the rows that create from one,
+    // which answer no other request.
+    if (request.body is BuiltFile) {
+      final grant = rulesVersion.createFromBuiltFileGrantFor(
         request.origin,
         request.path,
+        method: method,
         pooled: const {},
         at: at,
       );
@@ -242,16 +250,12 @@ WebRequestsRuling _grantEachWebRequest(
       ruledFor[request] = (
         rule: const FollowsNoRedirect(),
         keeps: grant.keeps,
-        builds: grant.buildsBody,
+        // Both packages cap 1 to 16 MiB, until flight_rules takes
+        // web_request's type.
+        sends: SendsBuiltFile.upTo(grant.sendsBuiltFile.mostBytes)!,
         by: AllowedByRow(grant.row, rules: rulesVersion.entry),
       );
       continue;
-    }
-    // ChangingRequests holds no GET, so every request here has a changing
-    // method; one without is refused rather than looked up method-blind.
-    final method = request.method.changing;
-    if (method == null) {
-      return Refuse(NoRowCovers(rules: rulesVersion.entry));
     }
     final grant = rulesVersion.webRequestsGrantForMethod(
       request.origin,
@@ -268,7 +272,7 @@ WebRequestsRuling _grantEachWebRequest(
     ruledFor[request] = (
       rule: grant.redirects,
       keeps: grant.keeps,
-      builds: null,
+      sends: null,
       by: AllowedByRow(grant.row, rules: rulesVersion.entry),
     );
   }
@@ -311,29 +315,7 @@ FetchRuling _grantFetch(
   RulesVersion rulesVersion,
   ProposedRequest fetch, {
   required TrajectoryAddress? at,
-}) => fetch.readAs == null
-    ? _grantPlainFetch(rulesVersion, fetch, at: at)
-    : switch (rulesVersion.readingTextGrantFor(
-        fetch.origin,
-        fetch.path,
-        _goesAs(fetch),
-        pooled: const {},
-        at: at,
-      )) {
-        null => Refuse(NoRowCovers(rules: rulesVersion.entry)),
-        (
-          :final row,
-          version: _,
-          :final redirects,
-          redirectRows: _,
-          :final reads,
-        ) =>
-          GrantFetchReadingText(
-            rule: redirects,
-            reads: reads,
-            by: AllowedByRow(row, rules: rulesVersion.entry),
-          ),
-      };
+}) => _grantPlainFetch(rulesVersion, fetch, at: at);
 
 FetchRuling _grantPlainFetch(
   RulesVersion rulesVersion,

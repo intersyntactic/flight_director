@@ -28,7 +28,7 @@ library;
 // that pin itself, with the two drifting apart if it ever changes here.
 export 'package:is_flight_director_deciding/is_flight_director_deciding.dart';
 export 'package:is_flight_director_entries/is_flight_director_entries.dart';
-export 'package:is_flight_rules/is_flight_rules.dart';
+export 'package:is_flight_rules/is_flight_rules.dart' hide SendsBuiltFile;
 export 'package:is_file_request_vocabulary/is_file_request_vocabulary.dart'
     hide ServiceResult;
 export 'package:is_model_vocabulary/is_model_vocabulary.dart';
