@@ -210,6 +210,7 @@ FlightDirectorDecisionOnAction decide(
         ruleFor: (_) => (
           rule: const FollowsNoRedirect(),
           keeps: const KeepsWholeBody(),
+          builds: null,
           by: byRow,
         ),
       ),
@@ -1000,6 +1001,7 @@ void main() {
         ruleFor: (_) => (
           rule: RedirectsTo.of([HttpsOrigin.of(downloads)!])!,
           keeps: const KeepsWholeBody(),
+          builds: null,
           by: byRow,
         ),
       ),
@@ -1035,6 +1037,7 @@ void main() {
         ruleFor: (_) => (
           rule: const RedirectsToAnyPublicSite(),
           keeps: const KeepsWholeBody(),
+          builds: null,
           by: byRow,
         ),
       ),
@@ -1086,8 +1089,12 @@ void main() {
         MakeWebRequestsAction(ChangingRequests.of([postKeepingBytes])!),
       ),
       web: GrantWebRequests(
-        ruleFor: (_) =>
-            (rule: const FollowsNoRedirect(), keeps: onlyIds, by: byRow),
+        ruleFor: (_) => (
+          rule: const FollowsNoRedirect(),
+          keeps: onlyIds,
+          builds: null,
+          by: byRow,
+        ),
       ),
     );
     expect(
@@ -1772,6 +1779,7 @@ void main() {
                 ? const FollowsNoRedirect()
                 : toDownloads,
             keeps: const KeepsWholeBody(),
+            builds: null,
             by: byRow,
           ),
         ),

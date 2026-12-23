@@ -123,10 +123,12 @@ Allow<Object> _allowFromJson(Object? raw, AllowHead head, String field) {
             _at('$at.requests[$i]', () {
               final path = '$at.requests[$i]';
               final one = _object(path, r);
-              _exactly(path, one, const {
+              final builds = one.has('buildsBody');
+              _exactly(path, one, {
                 'request',
                 'redirects',
                 'keeps',
+                if (builds) 'buildsBody',
                 'by',
               });
               final request = decodeProposedRequest(one.value('request'));
@@ -140,12 +142,15 @@ Allow<Object> _allowFromJson(Object? raw, AllowHead head, String field) {
                 request: request,
                 rule: decodeRedirectRule(one.value('redirects')),
                 keeps: keeps,
+                builds: builds
+                    ? decodeBuildsBody(one.value('buildsBody'))
+                    : null,
                 by: _rowOrPersonRequired(one.raw('by'), '$path.by'),
               );
             }),
         ];
         return AllowedWebRequests._(
-          GrantedWebRequests.of(asked) ??
+          GrantedWebRequests.withBuiltBodies(asked) ??
               (throw FormatException(
                 '$at.requests: not changing requests each granted its '
                 'redirect rule',
@@ -154,22 +159,39 @@ Allow<Object> _allowFromJson(Object? raw, AllowHead head, String field) {
           reliedOn: reliedOn,
         );
       case _AllowCase.fetch:
-        exactly(const {'request', 'redirects', 'keeps', 'by', 'reliedOn'});
         driverOf(WebDriver.named(head.driver));
         final fetch = WebFetch.fromJson(json.value('request'));
-        final keeps = decodeResponseBodyRule(json.value('keeps'));
-        if (!keeps.pairsWith(fetch.keep)) {
-          throw FormatException('$at.keeps: can not be granted to its fetch');
+        final redirects = decodeRedirectRule(json.value('redirects'));
+        final by = _rowOrPersonRequired(json.raw('by'), '$at.by');
+        // A fetch that reads text is granted under the row's consent
+        // to read it, never under a keep rule, and the other way round.
+        final GrantedFetch? granted;
+        if (fetch.readAs == null) {
+          exactly(const {'request', 'redirects', 'keeps', 'by', 'reliedOn'});
+          final keeps = decodeResponseBodyRule(json.value('keeps'));
+          if (!keeps.pairsWith(fetch.keep)) {
+            throw FormatException('$at.keeps: can not be granted to its fetch');
+          }
+          granted = GrantedFetch.of(fetch, redirects, keeps, by);
+        } else {
+          exactly(const {
+            'request',
+            'redirects',
+            'readsText',
+            'by',
+            'reliedOn',
+          });
+          granted = GrantedFetch.readingText(
+            fetch,
+            redirects,
+            decodeReadsText(json.value('readsText')),
+            by,
+          );
         }
         return AllowedFetch._(
-          GrantedFetch.of(
-                fetch,
-                decodeRedirectRule(json.value('redirects')),
-                keeps,
-                _rowOrPersonRequired(json.raw('by'), '$at.by'),
-              ) ??
+          granted ??
               (throw FormatException(
-                '$at.redirects: can not be granted to its fetch',
+                '$at: its grant can not be bound to its fetch',
               )),
           validUntil: validUntil,
           reliedOn: reliedOn,

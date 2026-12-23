@@ -272,10 +272,11 @@ final class ProposalToDecide implements ReadToDecide {
         GrantWebRequests(:final ruleFor, :final reliedOn) => switch ([
           for (final request in requests.requests)
             switch (ruleFor(request)) {
-              (:final rule, :final keeps, :final by) => (
+              (:final rule, :final keeps, :final builds, :final by) => (
                 request: request,
                 rule: rule,
                 keeps: keeps,
+                builds: builds,
                 by: by,
               ),
             },
@@ -283,11 +284,31 @@ final class ProposalToDecide implements ReadToDecide {
           final asked
               when !asked.every((a) => a.keeps.pairsWith(a.request.keep)) =>
             deny(const KeepRuleDoesNotFit(), reliedOn),
-          final asked => switch (GrantedWebRequests.of(asked)) {
+          // A body is built only under a row's consent to build it, and
+          // only as that consent says: its builder, media type, method and
+          // most source bytes.
+          final asked
+              when asked.any(
+                (a) => (a.request.body?.builtBy != null) != (a.builds != null),
+              ) =>
+            deny(
+              const RefusedByRules(
+                'a built body is granted only by a row that builds one',
+              ),
+              reliedOn,
+            ),
+          final asked => switch (GrantedWebRequests.withBuiltBodies(asked)) {
             final granted? => AllowedWebRequests.of(
               granted,
               validUntil: validUntil,
               reliedOn: reliedOn,
+            ),
+            null when asked.any((a) => a.builds != null) => deny(
+              const RefusedByRules(
+                'the body is not one the row lets be built: another '
+                'builder, media type or method, or too much source text',
+              ),
+              reliedOn,
             ),
             null => deny(const RedirectRuleDoesNotFit(), reliedOn),
           },
@@ -295,6 +316,33 @@ final class ProposalToDecide implements ReadToDecide {
       },
       FetchAction(:final fetch) => switch (onFetch(action)) {
         Refuse(:final reason, :final reliedOn) => deny(reason, reliedOn),
+        // A read of text is granted only under a row's consent to
+        // read it, and a plain fetch never under one.
+        GrantFetch(:final reliedOn) when fetch.readAs != null => deny(
+          const TextWindowDoesNotFit(),
+          reliedOn,
+        ),
+        GrantFetchReadingText(
+          :final rule,
+          :final reads,
+          :final by,
+          :final reliedOn,
+        ) =>
+          switch (fetch.readAs) {
+            null => deny(const KeepRuleDoesNotFit(), reliedOn),
+            final window when !reads.covers(window) => deny(
+              const TextWindowDoesNotFit(),
+              reliedOn,
+            ),
+            _ => switch (GrantedFetch.readingText(fetch, rule, reads, by)) {
+              final granted? => AllowedFetch.of(
+                granted,
+                validUntil: validUntil,
+                reliedOn: reliedOn,
+              ),
+              null => deny(const RedirectRuleDoesNotFit(), reliedOn),
+            },
+          },
         GrantFetch(:final keeps, :final reliedOn)
             when !keeps.pairsWith(fetch.keep) =>
           deny(const KeepRuleDoesNotFit(), reliedOn),
@@ -641,7 +689,12 @@ final class GrantRun implements RunRuling {
 final class GrantWebRequests implements WebRequestsRuling {
   const GrantWebRequests({required this.ruleFor, this.reliedOn = const []});
 
-  final ({RedirectRule rule, ResponseBodyRule keeps, AllowedByRowOrPerson by})
+  final ({
+    RedirectRule rule,
+    ResponseBodyRule keeps,
+    BuildsBody? builds,
+    AllowedByRowOrPerson by,
+  })
   Function(ProposedRequest request)
   ruleFor;
 
@@ -661,6 +714,24 @@ final class GrantFetch implements FetchRuling {
 
   final RedirectRule rule;
   final ResponseBodyRule keeps;
+  final AllowedByRowOrPerson by;
+
+  @override
+  final List<EntryId> reliedOn;
+}
+
+/// A fetch reading a window of text allowed by [by], following [rule] and keeping
+/// no more of its text than the row's consent [reads] covers.
+final class GrantFetchReadingText implements FetchRuling {
+  const GrantFetchReadingText({
+    required this.rule,
+    required this.reads,
+    required this.by,
+    this.reliedOn = const [],
+  });
+
+  final RedirectRule rule;
+  final ReadsText reads;
   final AllowedByRowOrPerson by;
 
   @override

@@ -2,7 +2,7 @@ name: is_flight_director_service
 description: >-
   The flight director: decides each proposed action against the flight
   rules and records every decision through is_logbook's one writer service.
-version: 0.14.1
+version: 0.15.0
 repository: https://github.com/intersyntactic/flight_director
 
 environment:
@@ -25,7 +25,7 @@ dependencies:
     path: ../deciding
   is_flight_director_entries:
     path: ../entries
-  is_flight_rules: ^0.32.0
+  is_flight_rules: ^0.32.2
   is_logbook_client: ^0.16.0
   is_logbook_vocabulary: ^0.11.0
   is_model_vocabulary: ^0.10.0
@@ -38,7 +38,7 @@ dependencies:
   is_tool_definition_vocabulary: ^0.13.1
   is_trajectory_os_user_vocabulary: ^0.4.0
   is_web_address_vocabulary: ^0.4.2
-  is_web_request_vocabulary: ^0.13.0
+  is_web_request_vocabulary: ^0.13.2
 
 dev_dependencies:
   analyzer: ^14.8.0

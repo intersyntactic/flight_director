@@ -1,3 +1,20 @@
+## 0.4.1
+
+- On is_flight_rules ^0.32.2 and is_web_request_vocabulary ^0.13.2.
+- A fetch that keeps a window of a body's text is granted by
+  `GrantedFetch.readingText`, under a row's `ReadsText` consent. Its allow
+  writes `readsText` in place of `keeps`, and reading one back refuses
+  `keeps` on a read, `readsText` on a plain fetch, and a consent that
+  doesn't cover the fetch's window.
+- A request whose body the driver builds is granted by
+  `GrantedWebRequests.withBuiltBodies`, under a row's `BuildsBody` consent,
+  through `GrantedRequest.sendingBuiltBody`. Its allow writes `buildsBody`
+  beside `keeps`, and reading one back refuses a built body without it or
+  under another builder's. `GrantedWebRequests.of` is unchanged and grants
+  no built body.
+- A denial can carry flight_rules' `TextWindowDoesNotFit`, which a reader
+  on is_flight_rules 0.32.1 or older refuses.
+
 ## 0.4.0
 
 - **Breaking:** a sign-in is an account, on is_flight_rules ^0.32.0,

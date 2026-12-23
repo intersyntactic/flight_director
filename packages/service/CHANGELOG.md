@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.15.0
+
+- On is_flight_rules ^0.32.2 and is_web_request_vocabulary ^0.13.2.
+- A web request is looked up with its method (flight_rules'
+  `webRequestsGrantForMethod`). A row posting into the trajectory's own
+  conversation grants a POST or a PUT there, and no longer a DELETE or a
+  PATCH.
+- A fetch that reads a window of a body's text is granted only under a row
+  consenting to it (`readingTextGrantFor`), for the path the fetch
+  resolved to, and a plain fetch is never granted under such a row. A
+  window wider than the row's consent, or cut by another reader, is denied
+  as `TextWindowDoesNotFit`.
+- A request whose body the driver builds is looked up only among
+  `createFromBuiltBody` rows (`createFromBuiltBodyGrantFor`), is refused
+  going as anyone but the row's account, and is granted only by
+  `GrantedRequest.sendingBuiltBody`: a PUT, following no redirect, by the
+  row's builder and media type, from no more source text than it allows,
+  to a path carrying exactly the row's overwrite-refusing option.
+
 ## 0.14.1
 
 - Exits 75 when its logbook subscription ends without a stop signal, so
