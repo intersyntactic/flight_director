@@ -100,14 +100,29 @@ Entry rulesVersionEntry({
   jsonBody(rulesTableJson(rules: rules, people: people)),
 );
 
-/// A trajectory's makeup that may run [programs].
-JsonObject makeupJson({List<String> programs = const ['dart']}) =>
-    JsonObject.of({
-      'programsNetwork': 'noNetworkOfTheirOwn',
-      'programsItMayRun': programs,
-      'programsItNeeds': <String>[],
-      'givenTools': <Object?>[],
-    });
+/// A trajectory's makeup that may run [programs] and gives [givenTools].
+JsonObject makeupJson({
+  List<String> programs = const ['dart'],
+  List<Object?> givenTools = const [],
+}) => JsonObject.of({
+  'programsNetwork': 'noNetworkOfTheirOwn',
+  'programsItMayRun': programs,
+  'programsItNeeds': <String>[],
+  'givenTools': givenTools,
+});
+
+/// A given tool whose every call runs pandoc, as a makeup carries it.
+const Map<String, Object?> pandocRunToolJson = {
+  'name': 'markdown_to_docx',
+  'description': 'Turns Markdown into a Word document.',
+  'inputSchema': {
+    'additionalProperties': false,
+    'properties': <String, Object?>{},
+    'required': <Object?>[],
+    'type': 'object',
+  },
+  'steps': ['propose', 'run', 'pandoc', '-'],
+};
 
 /// Where the tests' Teams conversation takes posts.
 final teamsPostEndpoint = PostsUnderWebAddress(

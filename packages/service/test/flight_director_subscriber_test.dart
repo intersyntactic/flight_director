@@ -1009,6 +1009,28 @@ void main() {
     );
   });
 
+  test('a makeup that gives a run tool is read, so its trajectory starts '
+      'and its proposals are decided', () async {
+    final proposedId = await _proposeReadAtRealPlace(
+      LogbookWriter(harness.socketPath),
+      0,
+      makeup: makeupJson(
+        programs: const ['pandoc'],
+        givenTools: const [pandocRunToolJson],
+      ),
+    );
+
+    unawaited(_runService(harness));
+
+    final decision = await _awaitValue(
+      () =>
+          _decisionsIn(harness.journalDir)
+              .where((d) => d.proposed == proposedId)
+              .firstOrNull,
+    );
+    expect(decision.decision, isA<AllowedRead>());
+  });
+
   test('reads a rules-version entry with a web-requests row as rules, never '
       'skipping it, and still decides a proposal under it', () async {
     final proposedId = await _proposeReadAtRealPlace(
