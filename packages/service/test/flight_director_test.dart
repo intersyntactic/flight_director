@@ -25,6 +25,13 @@ import 'package:is_deck_chief_entries/is_deck_chief_entries.dart'
 import 'package:is_docking_station_entries/is_docking_station_entries.dart'
     show DockingStationEntryKind;
 import 'package:is_flight_director_service/is_flight_director_service.dart';
+import 'package:is_flight_director_deciding/is_flight_director_deciding.dart';
+import 'package:is_flight_director_entries/is_flight_director_entries.dart';
+import 'package:is_flight_rules/is_flight_rules.dart';
+import 'package:is_outcome_vocabulary/is_outcome_vocabulary.dart';
+import 'package:is_program_request_vocabulary/is_program_request_vocabulary.dart';
+import 'package:is_relative_path_vocabulary/is_relative_path_vocabulary.dart';
+import 'package:is_web_request_vocabulary/is_web_request_vocabulary.dart';
 import 'package:is_logbook_client/is_logbook_client.dart'
     show AlreadyRecorded, LogbookWriter, WriteRefused, WriteResult, Written;
 import 'package:is_logbook_vocabulary/is_logbook_vocabulary.dart'
@@ -152,14 +159,18 @@ final class _Rulings {
 
   static ReadRuling _grantRead(RelativePath _) => const GrantRead(by: null);
   static WriteRuling _grantWrite(WriteAction _) => const GrantWrite(by: null);
-  static RunRuling _grantRun(RunAction _) =>
-      GrantRun(by: const AllowedByPerson(), programsIn: _programsIn);
+  static RunRuling _grantRun(RunAction _) => GrantRun(
+    by: const AllowedByPerson(),
+    stdout: const StdoutToOutcome(),
+    timeLimit: null,
+    programsIn: _programsIn,
+  );
   static WebRequestsRuling _grantWebRequests(MakeWebRequestsAction _) =>
       GrantWebRequests(
         ruleFor: (_) => (
           rule: const FollowsNoRedirect(),
           keeps: const KeepsWholeBody(),
-          builds: null,
+          sends: null,
           by: _fakeRow,
         ),
       );
@@ -228,7 +239,7 @@ final class _FakeWebAddressPosts
       to.prefix.origin,
       method: ChangingMethod.post,
       path: WebPath.parse(to.prefix.pathPrefix.value)!,
-      body: RequestBody(content.text.value, ContentType.textPlain),
+      body: TextRequestBody.of(content.text.value, ContentType.textPlain)!,
     ),
   ];
 

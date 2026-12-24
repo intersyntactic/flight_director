@@ -6,6 +6,7 @@ import 'package:is_action_vocabulary/is_action_vocabulary.dart'
         PostAction,
         RunAction,
         WriteAction;
+import 'package:is_content_id/is_content_id.dart' show ObjectId;
 import 'package:is_conversation_vocabulary/is_conversation_vocabulary.dart'
     show PostEndpoint;
 import 'package:is_driver_unit_take_loop/is_driver_unit_take_loop.dart'
@@ -17,14 +18,15 @@ import 'package:is_account_vocabulary/is_account_vocabulary.dart' show Account;
 import 'package:is_node_vocabulary/is_node_vocabulary.dart'
     show EntryId, TrajectoryId;
 import 'package:is_program_request_vocabulary/is_program_request_vocabulary.dart'
-    show ProgramsFolder;
+    show MediaType, ProgramsFolder;
 import 'package:is_relative_path_vocabulary/is_relative_path_vocabulary.dart'
     show RelativePath;
 import 'package:is_trajectory_os_user_vocabulary/is_trajectory_os_user_vocabulary.dart'
     show Agency, ProgramDriverUser, Suit;
 import 'package:is_web_request_vocabulary/is_web_request_vocabulary.dart'
     show
-        BuildsBody,
+        BuiltFile,
+        SendsBuiltFile,
         FollowsNoRedirect,
         ProposedRequest,
         RedirectRule,
@@ -73,6 +75,7 @@ final class GrantsReaches {
   final _postEndpointOf = <TrajectoryId, PostEndpoint?>{};
   final _newestAllowedChoiceOf = <TrajectoryId, CallChoiceDecision>{};
   final _programsServedFor = <Suit, ({UnitRun run, ProgramsFolder folder})>{};
+  final _builtFilesOf = <TrajectoryId, Map<(ObjectId, MediaType), EntryId>>{};
   RulesVersion? _rulesVersion;
 
   /// [trajectory]'s own makeup, the entry that admitted it, its post
@@ -100,6 +103,18 @@ final class GrantsReaches {
     CallChoiceDecision decision,
   ) {
     _newestAllowedChoiceOf[trajectory] = decision;
+  }
+
+  /// [trajectory] built the file [sha256] as [contentType], as the outcome
+  /// [outcome] of an allowed run says: a send of that file under that type
+  /// may go out from this trajectory, and no other.
+  void noteBuiltFileSaved(
+    TrajectoryId trajectory, {
+    required ObjectId sha256,
+    required MediaType contentType,
+    required EntryId outcome,
+  }) {
+    (_builtFilesOf[trajectory] ??= {})[(sha256, contentType)] = outcome;
   }
 
   /// [user]'s program driver serves programs from [folder] in its process
@@ -132,12 +147,23 @@ final class GrantsReaches {
   WriteRuling onWrite(TrajectoryId trajectory, WriteAction action) =>
       const Refuse(RefusedByRules('no file driver on this machine'));
 
-  /// A run of a program [trajectory]'s makeup allows, from the folder
-  /// [suit]'s program driver serves.
+  /// A run of a program both [trajectory]'s makeup and a rules row allow,
+  /// with those args, from the folder [suit]'s program driver serves. The
+  /// row says where its stdout goes and how long it may take.
   RunRuling onRun(TrajectoryId trajectory, Suit suit, RunAction action) {
     final makeup = _makeupOf[trajectory]!;
     if (!makeup.allowsProgram(action.program)) {
       return Refuse(RefusedByRules('not granted: runs ${action.program}'));
+    }
+    final rulesVersion = _rulesVersion;
+    if (rulesVersion == null) return const Refuse(NoRulesEntry());
+    final grant = rulesVersion.runGrantFor(
+      action.program,
+      action.args,
+      at: _atOf[trajectory],
+    );
+    if (grant == null) {
+      return Refuse(NoRowCovers(rules: rulesVersion.entry));
     }
     final folder = _programsServedFor[suit]?.folder;
     if (folder == null) {
@@ -146,8 +172,11 @@ final class GrantsReaches {
       );
     }
     return GrantRun(
-      by: AllowedByMakeup(admission: _admissionOf[trajectory]!),
+      by: AllowedByRow(grant.row, rules: rulesVersion.entry),
       programsIn: folder,
+      stdout: grant.stdout,
+      timeLimit: grant.timeLimit,
+      reliedOn: [rulesVersion.entry],
     );
   }
 
@@ -161,6 +190,7 @@ final class GrantsReaches {
       action.requests.requests,
       postEndpoint: _postEndpointOf[trajectory],
       at: _atOf[trajectory],
+      builtFiles: _builtFilesOf[trajectory] ?? const {},
     ),
   };
 
@@ -215,43 +245,56 @@ WebRequestsRuling _grantEachWebRequest(
   List<ProposedRequest> requests, {
   required PostEndpoint? postEndpoint,
   required TrajectoryAddress? at,
+  required Map<(ObjectId, MediaType), EntryId> builtFiles,
 }) {
+  final builtBy = <EntryId>[];
   final ruledFor =
       Map<
         ProposedRequest,
         ({
           RedirectRule rule,
           ResponseBodyRule keeps,
-          BuildsBody? builds,
+          SendsBuiltFile? sends,
           AllowedByRowOrPerson by,
         })
       >.identity();
   for (final request in requests) {
-    // A body the driver builds is looked up only among the rows that
-    // create from one, which answer no other request.
-    if (request.body?.builtBy != null) {
-      final grant = rulesVersion.createFromBuiltBodyGrantFor(
+    // ChangingRequests holds no GET, so every request here has a changing
+    // method; one without is refused rather than looked up method-blind.
+    final method = request.method.changing;
+    if (method == null) {
+      return Refuse(NoRowCovers(rules: rulesVersion.entry));
+    }
+    // A built file is looked up only among the rows that create from one,
+    // which answer no other request.
+    if (request.body case final BuiltFile file) {
+      final grant = rulesVersion.createFromBuiltFileGrantFor(
         request.origin,
         request.path,
+        method: method,
         pooled: const {},
         at: at,
       );
       if (grant == null || request.account != grant.account) {
         return Refuse(NoRowCovers(rules: rulesVersion.entry));
       }
+      final outcome = _builtOutcomeOf(file, builtFiles);
+      if (outcome == null) {
+        return const Refuse(
+          RefusedByRules(
+            'sends only a file this trajectory built, under the content '
+            'type its run was allowed to build it as',
+          ),
+        );
+      }
+      builtBy.add(outcome);
       ruledFor[request] = (
         rule: const FollowsNoRedirect(),
         keeps: grant.keeps,
-        builds: grant.buildsBody,
+        sends: grant.sendsBuiltFile,
         by: AllowedByRow(grant.row, rules: rulesVersion.entry),
       );
       continue;
-    }
-    // ChangingRequests holds no GET, so every request here has a changing
-    // method; one without is refused rather than looked up method-blind.
-    final method = request.method.changing;
-    if (method == null) {
-      return Refuse(NoRowCovers(rules: rulesVersion.entry));
     }
     final grant = rulesVersion.webRequestsGrantForMethod(
       request.origin,
@@ -268,15 +311,27 @@ WebRequestsRuling _grantEachWebRequest(
     ruledFor[request] = (
       rule: grant.redirects,
       keeps: grant.keeps,
-      builds: null,
+      sends: null,
       by: AllowedByRow(grant.row, rules: rulesVersion.entry),
     );
   }
   return GrantWebRequests(
     ruleFor: (request) => ruledFor[request]!,
-    reliedOn: [rulesVersion.entry],
+    reliedOn: [rulesVersion.entry, ...builtBy],
   );
 }
+
+/// The outcome that recorded [file] as built by this trajectory under the
+/// exact content type it is sent as; null when none did. The type is
+/// compared as the exact text both were parsed from, so a send's header is
+/// always the one its run's row signed off.
+EntryId? _builtOutcomeOf(
+  BuiltFile file,
+  Map<(ObjectId, MediaType), EntryId> builtFiles,
+) => switch (MediaType.parse(file.contentType.value)) {
+  null => null,
+  final type => builtFiles[(file.sha256, type)],
+};
 
 /// The account a post to [postEndpoint] goes as. A row that posts as a
 /// pool's leased bot is refused: nothing records leases yet, so no
@@ -311,9 +366,9 @@ FetchRuling _grantFetch(
   RulesVersion rulesVersion,
   ProposedRequest fetch, {
   required TrajectoryAddress? at,
-}) => fetch.readAs == null
+}) => fetch.keepTo == null
     ? _grantPlainFetch(rulesVersion, fetch, at: at)
-    : switch (rulesVersion.readingTextGrantFor(
+    : switch (rulesVersion.savingToFileGrantFor(
         fetch.origin,
         fetch.path,
         _goesAs(fetch),
@@ -326,11 +381,11 @@ FetchRuling _grantFetch(
           version: _,
           :final redirects,
           redirectRows: _,
-          :final reads,
+          :final saves,
         ) =>
-          GrantFetchReadingText(
+          GrantFetchSavingToFile(
             rule: redirects,
-            reads: reads,
+            saves: saves,
             by: AllowedByRow(row, rules: rulesVersion.entry),
           ),
       };

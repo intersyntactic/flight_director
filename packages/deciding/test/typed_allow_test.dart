@@ -130,7 +130,10 @@ final class _TeamsWriter implements WritesPostRequests<PostsUnderWebAddress> {
       teams,
       method: ChangingMethod.post,
       path: conversation,
-      body: RequestBody(teamsMessageOf(content.text.value), ContentType.json),
+      body: TextRequestBody.of(
+        teamsMessageOf(content.text.value),
+        ContentType.json,
+      )!,
       keep: BodyToKeep.text,
     ),
   ];
@@ -203,14 +206,21 @@ FlightDirectorDecisionOnAction decide(
   modelDriverOf: modelDriverOf ?? modelDrivers,
   onRead: (_) => read ?? const GrantRead(by: null),
   onWrite: (_) => GrantWrite(by: byRow),
-  onRun: (_) => run ?? GrantRun(by: makeup, programsIn: binFolder),
+  onRun: (_) =>
+      run ??
+      GrantRun(
+        by: makeup,
+        stdout: const StdoutToOutcome(),
+        timeLimit: null,
+        programsIn: binFolder,
+      ),
   onWebRequests: (_) =>
       web ??
       GrantWebRequests(
         ruleFor: (_) => (
           rule: const FollowsNoRedirect(),
           keeps: const KeepsWholeBody(),
-          builds: null,
+          sends: null,
           by: byRow,
         ),
       ),
@@ -353,6 +363,8 @@ void main() {
         proposalOf(RunAction(ls, Args.parse(['-l'])!)),
         run: GrantRun(
           by: makeup,
+          stdout: const StdoutToOutcome(),
+          timeLimit: null,
           programsIn: ProgramsFolder.parse('/opt/suits/r12/programs')!,
         ),
       );
@@ -1001,7 +1013,7 @@ void main() {
         ruleFor: (_) => (
           rule: RedirectsTo.of([HttpsOrigin.of(downloads)!])!,
           keeps: const KeepsWholeBody(),
-          builds: null,
+          sends: null,
           by: byRow,
         ),
       ),
@@ -1037,7 +1049,7 @@ void main() {
         ruleFor: (_) => (
           rule: const RedirectsToAnyPublicSite(),
           keeps: const KeepsWholeBody(),
-          builds: null,
+          sends: null,
           by: byRow,
         ),
       ),
@@ -1078,7 +1090,7 @@ void main() {
     method: ChangingMethod.post,
     path: conversation,
     account: hart,
-    body: RequestBody(teamsMessageOf('hi'), ContentType.json),
+    body: TextRequestBody.of(teamsMessageOf('hi'), ContentType.json)!,
     keep: BodyToKeep.bytes,
   );
 
@@ -1092,7 +1104,7 @@ void main() {
         ruleFor: (_) => (
           rule: const FollowsNoRedirect(),
           keeps: onlyIds,
-          builds: null,
+          sends: null,
           by: byRow,
         ),
       ),
@@ -1779,7 +1791,7 @@ void main() {
                 ? const FollowsNoRedirect()
                 : toDownloads,
             keeps: const KeepsWholeBody(),
-            builds: null,
+            sends: null,
             by: byRow,
           ),
         ),
@@ -2026,7 +2038,7 @@ void main() {
             teams,
             method: ChangingMethod.post,
             path: WebPath.parse('/v3/conversations/other/activities')!,
-            body: RequestBody(teamsMessageOf('x'), ContentType.json),
+            body: TextRequestBody.of(teamsMessageOf('x'), ContentType.json)!,
           ),
         ],
         'outside the prefix',

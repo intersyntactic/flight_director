@@ -6,7 +6,7 @@ import 'dart:typed_data';
 import 'package:is_account_vocabulary/is_account_vocabulary.dart' show Account;
 import 'package:checked_json/checked_json.dart' show JsonObject, JsonValue;
 import 'package:is_action_vocabulary/is_action_vocabulary.dart'
-    show AskTheModelAction, ReadAction;
+    show AskTheModelAction, ReadAction, RunAction;
 import 'package:is_agent_loop_entries/is_agent_loop_entries.dart'
     show
         ActionProposedByAgentLoop,
@@ -30,8 +30,25 @@ import 'package:is_docking_station_entries/is_docking_station_entries.dart'
         TrajectoryClosedByOperator,
         encodeDecision;
 import 'package:is_driver_unit_take_loop/is_driver_unit_take_loop.dart'
-    show FileDriver, ModelDriver;
+    show FileDriver, ModelDriver, ProgramDriver;
 import 'package:is_flight_director_service/is_flight_director_service.dart';
+import 'package:is_flight_director_deciding/is_flight_director_deciding.dart';
+import 'package:is_flight_director_entries/is_flight_director_entries.dart';
+import 'package:is_flight_rules/is_flight_rules.dart';
+import 'package:is_model_vocabulary/is_model_vocabulary.dart';
+import 'package:is_outcome_vocabulary/is_outcome_vocabulary.dart';
+import 'package:is_relative_path_vocabulary/is_relative_path_vocabulary.dart';
+import 'package:is_program_request_vocabulary/is_program_request_vocabulary.dart'
+    show
+        Args,
+        BuiltFileSaved,
+        MediaType,
+        ProgramName,
+        ProgramsFolder,
+        RunResult,
+        StdoutToBuiltFile;
+import 'package:is_trajectory_os_user_vocabulary/is_trajectory_os_user_vocabulary.dart';
+import 'package:is_web_request_vocabulary/is_web_request_vocabulary.dart';
 import 'package:is_logbook_client/is_logbook_client.dart';
 import 'package:is_logbook_vocabulary/is_logbook_vocabulary.dart'
     show
@@ -405,6 +422,13 @@ Future<void> _runService(
   void Function(TrajectoryId trajectory, CallChoiceDecision decision)?
   onCallSettingsChosen,
   void Function(RulesVersion? version)? onRulesVersion,
+  void Function(
+    TrajectoryId trajectory, {
+    required ObjectId sha256,
+    required MediaType contentType,
+    required EntryId outcome,
+  })?
+  onBuiltFileSaved,
   Stream<void>? drainOn,
   SendsToTheLogbook? sends,
   Duration allowValidFor = const Duration(minutes: 5),
@@ -433,6 +457,7 @@ Future<void> _runService(
     onTrajectoryStarted: onTrajectoryStarted,
     onCallSettingsChosen: onCallSettingsChosen,
     onRulesVersion: onRulesVersion,
+    onBuiltFileSaved: onBuiltFileSaved,
     agency: testAgency,
     modelDriverOf: modelDriverOf,
     onRead: (_, path) => onRead(path),
@@ -1001,6 +1026,28 @@ void main() {
     );
   });
 
+  test('a makeup that gives a run tool is read, so its trajectory starts '
+      'and its proposals are decided', () async {
+    final proposedId = await _proposeReadAtRealPlace(
+      LogbookWriter(harness.socketPath),
+      0,
+      makeup: makeupJson(
+        programs: const ['pandoc'],
+        givenTools: const [pandocRunToolJson],
+      ),
+    );
+
+    unawaited(_runService(harness));
+
+    final decision = await _awaitValue(
+      () =>
+          _decisionsIn(harness.journalDir)
+              .where((d) => d.proposed == proposedId)
+              .firstOrNull,
+    );
+    expect(decision.decision, isA<AllowedRead>());
+  });
+
   test('reads a rules-version entry with a web-requests row as rules, never '
       'skipping it, and still decides a proposal under it', () async {
     final proposedId = await _proposeReadAtRealPlace(
@@ -1074,6 +1121,160 @@ void main() {
       allowValidFor: Duration.zero,
     );
     expect(await _awaitAnswer(harness, proposedId), isNotNull);
+  });
+
+  group("a built-file run's outcome, read from history", () {
+    final docx = MediaType.parse(
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    )!;
+    final sha = ObjectId.of(Uint8List.fromList([4, 2]));
+    final writer = ProgramName.parse('markdown_to_docx')!;
+
+    // A trajectory's run of [writer] allowed to build a docx, then the
+    // outcome [result] on that allow's chain, as a restart reads them back.
+    Future<
+      ({
+        List<
+          ({
+            TrajectoryId trajectory,
+            ObjectId sha256,
+            MediaType type,
+            EntryId outcome,
+          })
+        >
+        built,
+        List<String> said,
+        TrajectoryId trajectory,
+        EntryId outcome,
+      })
+    >
+    replayed(Outcome<RunResult> result) async {
+      final (
+        entry: admitted,
+        :trajectory,
+        :mission,
+        event: _,
+      ) = admittedStartingTrajectory(
+        makeup: makeupJson(programs: const ['markdown_to_docx']),
+      );
+      final assigned = assignedEntry(trajectory, mission);
+      final run = RunAction(writer, Args.parse(const <String>[])!);
+      final proposed = proposalEntry(assigned.id, trajectory, action: run);
+      final decided = FlightDirectorDecisionOnAction.answering(
+        proposed.recorded,
+        trajectory: trajectory,
+        place: ProposedForAnIntent.at(0, 0, 0),
+        decision: AllowedRun.of(
+          writer,
+          run.args,
+          programsIn: ProgramsFolder.parse('/usr/local/bin')!,
+          stdout: StdoutToBuiltFile.upTo(1 << 20, docx)!,
+          timeLimit: null,
+          by: AllowedByMakeup(admission: entryIdOf(admitted)),
+          driver: ProgramDriver(ProgramDriverUser.of(suitNumbered(1))),
+          validUntil: DateTime.utc(2030),
+          reliedOn: const [],
+        ),
+      );
+      final decision = logbookEntry(
+        FlightDirectorDecisionOnAction.kind,
+        proposed.id,
+        decided.toEntryBody(),
+        trajectory: trajectory,
+      );
+      final outcome = logbookEntry(
+        Kind.outcomeOfProposedAction,
+        decision.id,
+        jsonBody(
+          outcomeOfProposedActionToJson(
+            proposed.entryId,
+            result.toJson((r) => r.toJson()),
+          ),
+        ),
+        trajectory: trajectory,
+      );
+      final built =
+          <
+            ({
+              TrajectoryId trajectory,
+              ObjectId sha256,
+              MediaType type,
+              EntryId outcome,
+            })
+          >[];
+      final said = <String>[];
+      unawaited(
+        _runService(
+          harness,
+          say: said.add,
+          subscribe: () => Stream.fromIterable([
+            rulesVersionEntry(),
+            admitted,
+            assigned,
+            proposed,
+            decision,
+            outcome,
+            const CaughtUp(null),
+          ]),
+          onBuiltFileSaved:
+              (
+                trajectory, {
+                required sha256,
+                required contentType,
+                required outcome,
+              }) => built.add((
+                trajectory: trajectory,
+                sha256: sha256,
+                type: contentType,
+                outcome: outcome,
+              )),
+        ),
+      );
+      await _awaitValue(
+        () => said.any((l) => l.contains(proposed.id.hex)) ? true : null,
+      );
+      return (
+        built: built,
+        said: said,
+        trajectory: trajectory,
+        outcome: entryIdOf(outcome),
+      );
+    }
+
+    test('a run that built a file under its allowed type records it for its '
+        'own trajectory, naming the outcome', () async {
+      final (:built, said: _, :trajectory, :outcome) = await replayed(
+        Ran(BuiltFileSaved(sha, byteCount: 10, contentType: docx)),
+      );
+      expect(built, [
+        (trajectory: trajectory, sha256: sha, type: docx, outcome: outcome),
+      ]);
+    });
+
+    test('a file built under another type than its run was allowed is not '
+        'recorded, and is logged', () async {
+      final (:built, :said, trajectory: _, outcome: _) = await replayed(
+        Ran(
+          BuiltFileSaved(
+            sha,
+            byteCount: 10,
+            contentType: MediaType.parse('text/html')!,
+          ),
+        ),
+      );
+      expect(built, isEmpty);
+      expect(said, anyElement(contains('not recorded')));
+    });
+
+    test('a run that stopped partway records nothing', () async {
+      final (:built, said: _, trajectory: _, outcome: _) = await replayed(
+        StoppedPartway(
+          why: 'killed',
+          done: BuiltFileSaved(sha, byteCount: 10, contentType: docx),
+        ),
+      );
+      expect(built, isEmpty);
+    });
   });
 
   test(

@@ -180,12 +180,16 @@ final class AllowedWrite extends Allow<Wrote> {
   Object? _outputToJson(Wrote output) => output.toJson();
 }
 
-/// A run of [program] with [args], starting the program at [file].
+/// A run of [program] with [args], starting the program at [file], its
+/// stdout going where [stdout] says and stopped after [timeLimit], or the
+/// driver's own limit when null: both the rules row's, never the args'.
 final class AllowedRun extends Allow<RunResult> {
   AllowedRun._(
     this.program,
     this.args, {
     required this.file,
+    required this.stdout,
+    required this.timeLimit,
     required this.by,
     required this.driver,
     required DateTime validUntil,
@@ -194,23 +198,53 @@ final class AllowedRun extends Allow<RunResult> {
 
   /// A run of [program] with [args], starting the file [program] names in
   /// [programsIn], so the file is never one the program does not name.
+  /// Throws an [ArgumentError] when [refusalOf] refuses the run.
   factory AllowedRun.of(
     ProgramName program,
     Args args, {
     required ProgramsFolder programsIn,
+    required StdoutRoute stdout,
+    required RunTimeLimit? timeLimit,
     required AllowedRunBy by,
     required ProgramDriver driver,
     required DateTime validUntil,
     required List<EntryId> reliedOn,
-  }) => AllowedRun._(
-    program,
-    args,
-    file: programsIn.fileFor(program),
-    by: by,
-    driver: driver,
-    validUntil: validUntil,
-    reliedOn: reliedOn,
-  );
+  }) {
+    if (refusalOf(args, stdout, driver) case final why?) {
+      throw ArgumentError.value(stdout, 'stdout', why);
+    }
+    return AllowedRun._(
+      program,
+      args,
+      file: programsIn.fileFor(program),
+      stdout: stdout,
+      timeLimit: timeLimit,
+      by: by,
+      driver: driver,
+      validUntil: validUntil,
+      reliedOn: reliedOn,
+    );
+  }
+
+  /// Why no run of [args] with [stdout] may go to [driver], or null when
+  /// one may. A whole fetched file never goes to the outcome, which the
+  /// logbook keeps. A root suit's folders outlive its trajectories, so a
+  /// fetched file there could be another trajectory's, and a built file
+  /// could be sent by the next one.
+  static String? refusalOf(
+    Args args,
+    StdoutRoute stdout,
+    ProgramDriver driver,
+  ) => switch ((args.stdin, stdout)) {
+    (FetchedFileStdin(), StdoutToOutcome()) =>
+      'a run reading a fetched file sends its stdout to a built file or a '
+          'text window, never the outcome',
+    (FetchedFileStdin(), _) || (_, StdoutToBuiltFile())
+        when driver.suit is! NumberedSuit =>
+      'a run reads a fetched file or writes a built file only in a '
+          'numbered suit',
+    _ => null,
+  };
 
   final ProgramName program;
   final Args args;
@@ -218,6 +252,8 @@ final class AllowedRun extends Allow<RunResult> {
   /// The file the driver starts: its executor's first argument, as given.
   /// Always the file [program] names, in the folder the ruling gave.
   final AbsoluteProgramPath file;
+  final StdoutRoute stdout;
+  final RunTimeLimit? timeLimit;
   final AllowedRunBy by;
 
   @override
@@ -357,41 +393,18 @@ final class GrantedWebRequests {
   ) : requests = List.unmodifiable(requests);
 
   /// [asked], each request bound to its rule; null when they aren't
-  /// [ChangingRequests] or [GrantedRequest.under] refuses one, which it
-  /// does for a body the driver builds. [withBuiltBodies] grants those.
+  /// [ChangingRequests] or one is refused: by [GrantedRequest.under], or,
+  /// for one with [sendsBuiltFile], the row's cap on the file and the
+  /// numbered suit whose built files it may send, by
+  /// [GrantedRequest.sendingBuiltFile]. The one way a grant is made, from a
+  /// ruling or from the logbook.
   static GrantedWebRequests? of(
     List<
       ({
         ProposedRequest request,
         RedirectRule rule,
         ResponseBodyRule keeps,
-        AllowedByRowOrPerson by,
-      })
-    >
-    asked,
-  ) => withBuiltBodies([
-    for (final a in asked)
-      (
-        request: a.request,
-        rule: a.rule,
-        keeps: a.keeps,
-        builds: null,
-        by: a.by,
-      ),
-  ]);
-
-  /// [asked], each request bound to its rule; null when they aren't
-  /// [ChangingRequests] or one is refused: by [GrantedRequest.under], or,
-  /// for one with [builds], the row's consent to build its body, by
-  /// [GrantedRequest.sendingBuiltBody]. The one way a grant is made, from a
-  /// ruling or from the logbook.
-  static GrantedWebRequests? withBuiltBodies(
-    List<
-      ({
-        ProposedRequest request,
-        RedirectRule rule,
-        ResponseBodyRule keeps,
-        BuildsBody? builds,
+        ({SendsBuiltFile consent, NumberedSuit suit})? sendsBuiltFile,
         AllowedByRowOrPerson by,
       })
     >
@@ -402,13 +415,14 @@ final class GrantedWebRequests {
     }
     final granted = <({GrantedRequest request, AllowedByRowOrPerson by})>[];
     for (final a in asked) {
-      final bound = switch (a.builds) {
+      final bound = switch (a.sendsBuiltFile) {
         null => GrantedRequest.under(a.request, a.rule, keeps: a.keeps),
-        final builds => GrantedRequest.sendingBuiltBody(
+        (:final consent, :final suit) => GrantedRequest.sendingBuiltFile(
           a.request,
           a.rule,
-          builds: builds,
+          sends: consent,
           keeps: a.keeps,
+          suit: suit,
         ),
       };
       if (bound == null) return null;
@@ -439,20 +453,27 @@ final class GrantedFetch {
     null => null,
   };
 
-  /// [fetch], which reads a window of a body's text, bound to
-  /// [rule] under the row's consent [reads]; null when [fetch] reads no
-  /// window, [reads] doesn't cover it, or [GrantedRequest.readingText]
-  /// refuses the rule. The only way a grant reads text.
-  static GrantedFetch? readingText(
+  /// [fetch], which saves its body to a file, bound to [rule] under the
+  /// row's cap [saves], saving into [suit]'s fetched files; null when
+  /// [fetch] saves no file or [GrantedRequest.savingToFile] refuses the
+  /// rule. The only way a grant saves a file.
+  static GrantedFetch? savingToFile(
     WebFetch fetch,
     RedirectRule rule,
-    ReadsText reads,
+    SavesBodyToFile saves,
+    NumberedSuit suit,
     AllowedByRowOrPerson by,
-  ) =>
-      switch (GrantedRequest.readingText(fetch.asRequest, rule, reads: reads)) {
-        final bound? => GrantedFetch._(fetch, bound, by),
-        null => null,
-      };
+  ) => switch (fetch.keepTo == null
+      ? null
+      : GrantedRequest.savingToFile(
+          fetch.asRequest,
+          rule,
+          saves: saves,
+          suit: suit,
+        )) {
+    final bound? => GrantedFetch._(fetch, bound, by),
+    null => null,
+  };
 
   /// The fetch as asked: where, as whom, and what of the body to keep.
   final WebFetch fetch;

@@ -256,57 +256,87 @@ final class ProposalToDecide implements ReadToDecide {
       },
       RunAction(:final program, :final args) => switch (onRun(action)) {
         Refuse(:final reason, :final reliedOn) => deny(reason, reliedOn),
-        GrantRun(:final by, :final programsIn, :final reliedOn) =>
-          AllowedRun.of(
-            program,
-            args,
-            programsIn: programsIn,
-            by: by,
-            driver: programDriver,
-            validUntil: validUntil,
-            reliedOn: reliedOn,
-          ),
+        GrantRun(
+          :final by,
+          :final programsIn,
+          :final stdout,
+          :final timeLimit,
+          :final reliedOn,
+        ) =>
+          switch (AllowedRun.refusalOf(args, stdout, programDriver)) {
+            final why? => deny(RefusedByRules(why), reliedOn),
+            null => AllowedRun.of(
+              program,
+              args,
+              programsIn: programsIn,
+              stdout: stdout,
+              timeLimit: timeLimit,
+              by: by,
+              driver: programDriver,
+              validUntil: validUntil,
+              reliedOn: reliedOn,
+            ),
+          },
       },
       MakeWebRequestsAction(:final requests) => switch (onWebRequests(action)) {
         Refuse(:final reason, :final reliedOn) => deny(reason, reliedOn),
         GrantWebRequests(:final ruleFor, :final reliedOn) => switch ([
           for (final request in requests.requests)
-            switch (ruleFor(request)) {
-              (:final rule, :final keeps, :final builds, :final by) => (
-                request: request,
-                rule: rule,
-                keeps: keeps,
-                builds: builds,
-                by: by,
-              ),
-            },
+            (request: request, ruled: ruleFor(request)),
         ]) {
           final asked
-              when !asked.every((a) => a.keeps.pairsWith(a.request.keep)) =>
+              when !asked.every(
+                (a) => a.ruled.keeps.pairsWith(a.request.keep),
+              ) =>
             deny(const KeepRuleDoesNotFit(), reliedOn),
-          // A body is built only under a row's consent to build it, and
-          // only as that consent says: its builder, media type, method and
-          // most source bytes.
+          // A built file is sent only under a row's consent to send one,
+          // and a row's consent sends nothing else.
           final asked
               when asked.any(
-                (a) => (a.request.body?.builtBy != null) != (a.builds != null),
+                (a) => (a.request.body is BuiltFile) != (a.ruled.sends != null),
               ) =>
             deny(
               const RefusedByRules(
-                'a built body is granted only by a row that builds one',
+                'a built file is sent only under a row that sends one',
               ),
               reliedOn,
             ),
-          final asked => switch (GrantedWebRequests.withBuiltBodies(asked)) {
+          // A root suit's folders outlive its trajectories, so a built
+          // file there could be another trajectory's.
+          final asked
+              when trajectory.suit is! NumberedSuit &&
+                  asked.any((a) => a.ruled.sends != null) =>
+            deny(
+              const RefusedByRules(
+                'a built file is sent only from a numbered suit',
+              ),
+              reliedOn,
+            ),
+          final asked => switch (GrantedWebRequests.of([
+            for (final (:request, :ruled) in asked)
+              (
+                request: request,
+                rule: ruled.rule,
+                keeps: ruled.keeps,
+                sendsBuiltFile: switch ((ruled.sends, trajectory.suit)) {
+                  (final consent?, final NumberedSuit suit) => (
+                    consent: consent,
+                    suit: suit,
+                  ),
+                  _ => null,
+                },
+                by: ruled.by,
+              ),
+          ])) {
             final granted? => AllowedWebRequests.of(
               granted,
               validUntil: validUntil,
               reliedOn: reliedOn,
             ),
-            null when asked.any((a) => a.builds != null) => deny(
+            null when asked.any((a) => a.ruled.sends != null) => deny(
               const RefusedByRules(
-                'the body is not one the row lets be built: another '
-                'builder, media type or method, or too much source text',
+                'a built file is sent only as a row lets it: following no '
+                'redirect, keeping what the row keeps',
               ),
               reliedOn,
             ),
@@ -316,32 +346,46 @@ final class ProposalToDecide implements ReadToDecide {
       },
       FetchAction(:final fetch) => switch (onFetch(action)) {
         Refuse(:final reason, :final reliedOn) => deny(reason, reliedOn),
-        // A read of text is granted only under a row's consent to
-        // read it, and a plain fetch never under one.
-        GrantFetch(:final reliedOn) when fetch.readAs != null => deny(
-          const TextWindowDoesNotFit(),
+        // A fetch to a file is granted only under a row's cap on the file,
+        // and a plain fetch never under one.
+        GrantFetch(:final reliedOn) when fetch.keepTo != null => deny(
+          const RefusedByRules('a fetch to a file needs a row that saves one'),
           reliedOn,
         ),
-        GrantFetchReadingText(
+        GrantFetchSavingToFile(:final reliedOn) when fetch.keepTo == null =>
+          deny(const KeepRuleDoesNotFit(), reliedOn),
+        // A root suit's folders outlive its trajectories, so a file saved
+        // there could be read by the next one.
+        GrantFetchSavingToFile(:final reliedOn)
+            when trajectory.suit is! NumberedSuit =>
+          deny(
+            const RefusedByRules(
+              'a fetch saves a file only in a numbered suit',
+            ),
+            reliedOn,
+          ),
+        GrantFetchSavingToFile(
           :final rule,
-          :final reads,
+          :final saves,
           :final by,
           :final reliedOn,
         ) =>
-          switch (fetch.readAs) {
-            null => deny(const KeepRuleDoesNotFit(), reliedOn),
-            final window when !reads.covers(window) => deny(
-              const TextWindowDoesNotFit(),
-              reliedOn,
+          switch (switch (trajectory.suit) {
+            final NumberedSuit suit => GrantedFetch.savingToFile(
+              fetch,
+              rule,
+              saves,
+              suit,
+              by,
             ),
-            _ => switch (GrantedFetch.readingText(fetch, rule, reads, by)) {
-              final granted? => AllowedFetch.of(
-                granted,
-                validUntil: validUntil,
-                reliedOn: reliedOn,
-              ),
-              null => deny(const RedirectRuleDoesNotFit(), reliedOn),
-            },
+            OneUser() => null,
+          }) {
+            final granted? => AllowedFetch.of(
+              granted,
+              validUntil: validUntil,
+              reliedOn: reliedOn,
+            ),
+            null => deny(const RedirectRuleDoesNotFit(), reliedOn),
           },
         GrantFetch(:final keeps, :final reliedOn)
             when !keeps.pairsWith(fetch.keep) =>
@@ -669,10 +713,19 @@ final class GrantRun implements RunRuling {
   const GrantRun({
     required this.by,
     required this.programsIn,
+    required this.stdout,
+    required this.timeLimit,
     this.reliedOn = const [],
   });
 
   final AllowedRunBy by;
+
+  /// Where the run's stdout goes, from the rules row.
+  final StdoutRoute stdout;
+
+  /// How long the run may take, from the rules row; null for the driver's
+  /// own limit.
+  final RunTimeLimit? timeLimit;
 
   /// The folder the run's program is started from: the file run is this
   /// folder and the proposal's program name, whatever a PATH search would
@@ -692,11 +745,29 @@ final class GrantWebRequests implements WebRequestsRuling {
   final ({
     RedirectRule rule,
     ResponseBodyRule keeps,
-    BuildsBody? builds,
+    SendsBuiltFile? sends,
     AllowedByRowOrPerson by,
   })
   Function(ProposedRequest request)
   ruleFor;
+
+  @override
+  final List<EntryId> reliedOn;
+}
+
+/// A fetch to a file allowed by [by], following [rule] and saving no more
+/// than the row's cap [saves].
+final class GrantFetchSavingToFile implements FetchRuling {
+  const GrantFetchSavingToFile({
+    required this.rule,
+    required this.saves,
+    required this.by,
+    this.reliedOn = const [],
+  });
+
+  final RedirectRule rule;
+  final SavesBodyToFile saves;
+  final AllowedByRowOrPerson by;
 
   @override
   final List<EntryId> reliedOn;
@@ -714,24 +785,6 @@ final class GrantFetch implements FetchRuling {
 
   final RedirectRule rule;
   final ResponseBodyRule keeps;
-  final AllowedByRowOrPerson by;
-
-  @override
-  final List<EntryId> reliedOn;
-}
-
-/// A fetch reading a window of text allowed by [by], following [rule] and keeping
-/// no more of its text than the row's consent [reads] covers.
-final class GrantFetchReadingText implements FetchRuling {
-  const GrantFetchReadingText({
-    required this.rule,
-    required this.reads,
-    required this.by,
-    this.reliedOn = const [],
-  });
-
-  final RedirectRule rule;
-  final ReadsText reads;
   final AllowedByRowOrPerson by;
 
   @override

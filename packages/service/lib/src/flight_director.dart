@@ -71,7 +71,12 @@ import 'package:is_node_vocabulary/is_node_vocabulary.dart'
     show EntryId, TrajectoryId;
 import 'package:is_outcome_vocabulary/is_outcome_vocabulary.dart';
 import 'package:is_program_request_vocabulary/is_program_request_vocabulary.dart'
-    show ProgramsFolder;
+    show
+        BuiltFileSaved,
+        MediaType,
+        ProgramsFolder,
+        RunResult,
+        StdoutToBuiltFile;
 import 'package:is_relative_path_vocabulary/is_relative_path_vocabulary.dart'
     show RelativePath;
 import 'package:is_tool_definition_vocabulary/is_tool_definition_vocabulary.dart'
@@ -562,6 +567,51 @@ final _rulesVersionKind = DockingStationEntryKind.rulesVersion;
 final _assignedKind = UsersAssignedToTrajectory.kind;
 final _proposedKind = ActionProposedByAgentLoop.kind;
 final _resultKind = Kind.outcomeOfProposedAction;
+
+/// The trajectory and route of [body], a decision entry with [head], when
+/// it allows a run whose stdout goes to a built file; null otherwise, and
+/// for a body that doesn't read.
+({TrajectoryId trajectory, StdoutToBuiltFile route})? _builtFileRun(
+  DecisionHead head,
+  Uint8List body,
+) {
+  if (head is! AllowHead) return null;
+  try {
+    return switch (FlightDirectorDecisionEntry.readFromHistory(body)) {
+      FlightDirectorDecisionOnAction(
+        :final trajectoryId,
+        decision: AllowedRun(stdout: final StdoutToBuiltFile route),
+      ) =>
+        (trajectory: trajectoryId, route: route),
+      FlightDirectorDecisionOnAction() ||
+      FlightDirectorRefusalOfUndecidedEntry() => null,
+    };
+  } on FormatException {
+    return null;
+  }
+}
+
+/// The file [body], an outcome entry, says a run built and the type it was
+/// built as; null unless it ran to the end and built one. A body that
+/// doesn't read builds nothing.
+({ObjectId sha256, MediaType contentType})? _builtFileSaved(Uint8List body) {
+  final claimed = readOutcomeOfProposedAction(
+    utf8.decode(body, allowMalformed: true),
+  );
+  if (claimed == null) return null;
+  try {
+    return switch (Outcome.fromJson(claimed.result, RunResult.fromJson)) {
+      Ran(output: BuiltFileSaved(:final file, :final contentType)) => (
+        sha256: file,
+        contentType: contentType,
+      ),
+      Ran() || NothingRan() || StoppedPartway() => null,
+    };
+  } on FormatException {
+    return null;
+  }
+}
+
 final _decisionKind = FlightDirectorDecisionOnAction.kind;
 final _takeKind = Kind.take;
 final _trajectoryClosedKind = Kind.trajectoryClosed;
@@ -843,6 +893,13 @@ Future<void> runFlightDirectorService({
   void Function(ProgramDriverUser user, UnitRun run, ProgramsFolder folder)?
   onProgramDriverServing,
   void Function(ProgramDriverUser user, UnitRun run)? onProgramDriverStopped,
+  void Function(
+    TrajectoryId trajectory, {
+    required ObjectId sha256,
+    required MediaType contentType,
+    required EntryId outcome,
+  })?
+  onBuiltFileSaved,
   required Agency agency,
   required ModelDriver? Function(Account account) modelDriverOf,
   required ReadRuling Function(TrajectoryId trajectory, RelativePath path)
@@ -902,6 +959,12 @@ Future<void> runFlightDirectorService({
   // keeps one decision per proposal, so deciding it again would be
   // refused.
   final decidedUnanswered = <EntryId, _OpenDecision>{};
+
+  // The trajectory and built-file route of each run this service allowed
+  // to write a built file, by proposal, until its outcome says what it
+  // built. The type comes from this allow, the row's signed-off route.
+  final builtFileRunOf =
+      <EntryId, ({TrajectoryId trajectory, StdoutToBuiltFile route})>{};
 
   // Proposals whose allow a driver took: the driver answers each, so the
   // flight director never expires one.
@@ -1608,6 +1671,9 @@ Future<void> runFlightDirectorService({
           if (!answered.contains(proposal) && !taken.contains(proposal)) {
             decidedUnanswered[proposal] = _openDecision(id, parsed.head, body);
           }
+          if (_builtFileRun(parsed.head, body) case final run?) {
+            builtFileRunOf[proposal] = run;
+          }
 
         case Entry(:final kind, :final id, :final previous)
             when kind == _takeKind:
@@ -1656,6 +1722,26 @@ Future<void> runFlightDirectorService({
           }
           answered.add(proposal);
           decidedUnanswered.remove(proposal);
+          if (builtFileRunOf.remove(proposal) case final run?) {
+            switch (_builtFileSaved(body)) {
+              case null:
+                say('${id.hex}: a built-file run built no file');
+              case (:final sha256, :final contentType)
+                  when contentType != run.route.contentType:
+                final line =
+                    '${id.hex}: built $sha256 as $contentType, but its run '
+                    'was allowed ${run.route.contentType}; not recorded';
+                say(line);
+                await writeLogbookEntry(line);
+              case (:final sha256, :final contentType):
+                onBuiltFileSaved?.call(
+                  run.trajectory,
+                  sha256: sha256,
+                  contentType: contentType,
+                  outcome: EntryId.parse(id.hex)!, // same digest
+                );
+            }
+          }
 
         case Entry(:final kind, :final id, recorded: final recorded)
             when kind == _callSettingsChosenKind:

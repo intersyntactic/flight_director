@@ -471,12 +471,21 @@ Object? _decisionToJson(Decision decision) {
     AllowedWrite(:final file, by: final allowedBy) => {
       'write': {'file': file.toJson(), ...by(allowedBy), ...reliedOn()},
     },
-    AllowedRun(:final program, :final args, :final file, by: final allowedBy) =>
+    AllowedRun(
+      :final program,
+      :final args,
+      :final file,
+      :final stdout,
+      :final timeLimit,
+      by: final allowedBy,
+    ) =>
       {
         'run': {
           'program': program.value,
           'args': args.toJson(),
           'file': file.toJson(),
+          'stdout': stdout.toJson(),
+          if (timeLimit case final limit?) 'timeLimit': limit.toJson(),
           ...by(allowedBy),
           ...reliedOn(),
         },
@@ -489,8 +498,14 @@ Object? _decisionToJson(Decision decision) {
               'request': encodeProposedRequest(r.request.proposed),
               'redirects': encodeRedirectRule(r.request.redirects),
               'keeps': encodeResponseBodyRule(r.request.keeps),
-              if (r.request.buildsBody case final builds?)
-                'buildsBody': encodeBuildsBody(builds),
+              if (r.request.sendsBuiltFile case GrantedFileSend(
+                :final consent,
+                :final suit,
+              ))
+                'sendsBuiltFile': {
+                  'mostBytes': consent.mostBytes,
+                  'suit': suit.name,
+                },
               ...by(r.by),
             },
         ],
@@ -501,8 +516,10 @@ Object? _decisionToJson(Decision decision) {
       'fetch': {
         'request': granted.fetch.toJson(),
         'redirects': encodeRedirectRule(granted.request.redirects),
-        ...switch (granted.request.readsText) {
-          final reads? => {'readsText': encodeReadsText(reads)},
+        ...switch (granted.request.savesToFile) {
+          GrantedFileSave(:final consent, :final suit) => {
+            'savesToFile': {'mostBytes': consent.mostBytes, 'suit': suit.name},
+          },
           null => {'keeps': encodeResponseBodyRule(granted.request.keeps)},
         },
         ...by(granted.by),

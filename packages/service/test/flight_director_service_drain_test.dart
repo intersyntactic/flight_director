@@ -16,6 +16,10 @@ import 'package:is_docking_station_entries/is_docking_station_entries.dart'
 import 'package:is_deck_chief_entries/is_deck_chief_entries.dart'
     show UsersAssignedToTrajectory;
 import 'package:is_flight_director_service/is_flight_director_service.dart';
+import 'package:is_flight_director_deciding/is_flight_director_deciding.dart';
+import 'package:is_flight_rules/is_flight_rules.dart';
+import 'package:is_outcome_vocabulary/is_outcome_vocabulary.dart';
+import 'package:is_program_request_vocabulary/is_program_request_vocabulary.dart';
 import 'package:is_logbook_client/is_logbook_client.dart';
 import 'package:is_logbook_vocabulary/is_logbook_vocabulary.dart'
     show Kind, SenderWritableKind, UserId;

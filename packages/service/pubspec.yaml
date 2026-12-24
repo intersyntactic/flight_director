@@ -2,7 +2,7 @@ name: is_flight_director_service
 description: >-
   The flight director: decides each proposed action against the flight
   rules and records every decision through is_logbook's one writer service.
-version: 0.15.0
+version: 0.16.0
 repository: https://github.com/intersyntactic/flight_director
 
 environment:
@@ -13,32 +13,32 @@ resolution: workspace
 dependencies:
   async: ^2.13.1
   checked_json: ^0.7.6
-  is_action_vocabulary: ^0.4.0
+  is_action_vocabulary: ^0.4.1
   is_agent_loop_entries: ^0.4.0
   is_content_id: ^0.2.1
   is_conversation_vocabulary: ^0.14.0
   is_deck_chief_entries: ^0.4.0
   is_docking_station_entries: ^0.37.0
-  is_driver_unit_take_loop: ^0.9.0
+  is_driver_unit_take_loop: ^0.9.1
   is_file_request_vocabulary: ^0.9.0
   is_flight_director_deciding:
     path: ../deciding
   is_flight_director_entries:
     path: ../entries
-  is_flight_rules: ^0.32.2
+  is_flight_rules: ^0.33.1
   is_logbook_client: ^0.16.0
   is_logbook_vocabulary: ^0.11.0
   is_model_vocabulary: ^0.10.0
   is_node_vocabulary: ^0.1.0
   is_outcome_vocabulary: ^0.5.0
-  is_program_request_vocabulary: ^0.7.1
+  is_program_request_vocabulary: ^0.8.1
   is_relative_path_vocabulary: ^0.2.2
   is_account_vocabulary: ^0.2.0
   is_teams_posting: ^0.2.0
-  is_tool_definition_vocabulary: ^0.13.1
+  is_tool_definition_vocabulary: ^0.13.2
   is_trajectory_os_user_vocabulary: ^0.4.0
   is_web_address_vocabulary: ^0.4.2
-  is_web_request_vocabulary: ^0.13.2
+  is_web_request_vocabulary: ^0.14.0
 
 dev_dependencies:
   analyzer: ^14.8.0

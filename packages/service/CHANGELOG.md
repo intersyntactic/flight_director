@@ -1,5 +1,38 @@
 # Changelog
 
+## 0.16.0
+
+- **Breaking:** no longer re-exports is_flight_director_deciding,
+  is_flight_director_entries, is_flight_rules or the file_request, model,
+  outcome, program_request, relative_path, trajectory_os_user and
+  web_request vocabularies. Import each directly.
+- On is_flight_rules ^0.33.0, is_web_request_vocabulary ^0.14.0 and
+  is_program_request_vocabulary ^0.8.0. Text reads and built bodies are
+  gone.
+- On is_tool_definition_vocabulary ^0.13.2, so a makeup that gives a run
+  tool is read; under 0.13.1 its trajectory never started. Also on
+  is_action_vocabulary ^0.4.1 and is_driver_unit_take_loop ^0.9.1, the first
+  that resolve with program_request 0.8.0.
+- A run needs both the trajectory's makeup and a `runProgram` row
+  (`runGrantFor`), which checks the args and stdin and sets where stdout
+  goes and how long the run may take. It is attributed to the row.
+- A fetch to a file is granted only under a fetch row carrying
+  `savesToFile` (`savingToFileGrantFor`).
+- A `BuiltFile` body is looked up only among `createFromBuiltFile` rows
+  (`createFromBuiltFileGrantFor`, PUT only), refused going as anyone but the
+  row's account, and sent following no redirect.
+- A `BuiltFile` is sent only if this trajectory built that file under
+  that exact content type: an outcome extending one of this service's own
+  run allows with a built-file stdout reports `BuiltFileSaved`, and the
+  type is the allow's, the row's signed-off route (`onBuiltFileSaved`,
+  `GrantsReaches.noteBuiltFileSaved`). Rebuilt on replay; the send relies
+  on that outcome. A file another trajectory built, or one sent under any
+  other type, is refused. On is_program_request_vocabulary ^0.8.1 and
+  is_flight_rules ^0.33.1, whose built-file route names its type.
+- On a root suit, whose folders outlive its trajectories, a fetch to a
+  file, a built-file send, and a run reading a fetched file or writing a
+  built file are each refused.
+
 ## 0.15.0
 
 - On is_flight_rules ^0.32.2 and is_web_request_vocabulary ^0.13.2.

@@ -41,6 +41,8 @@ import 'package:is_trajectory_os_user_vocabulary/is_trajectory_os_user_vocabular
     show Agency, NumberedLoopUser, NumberedSuit;
 import 'package:is_web_address_vocabulary/is_web_address_vocabulary.dart'
     show AddressPrefix, Origin, PathPrefix;
+import 'package:is_web_request_vocabulary/is_web_request_vocabulary.dart'
+    show BuiltFile, RequestBody, TextRequestBody;
 
 /// The agency the tests' flight director decides for.
 final testAgency = Agency.parse('enspyr')!;
@@ -98,14 +100,29 @@ Entry rulesVersionEntry({
   jsonBody(rulesTableJson(rules: rules, people: people)),
 );
 
-/// A trajectory's makeup that may run [programs].
-JsonObject makeupJson({List<String> programs = const ['dart']}) =>
-    JsonObject.of({
-      'programsNetwork': 'noNetworkOfTheirOwn',
-      'programsItMayRun': programs,
-      'programsItNeeds': <String>[],
-      'givenTools': <Object?>[],
-    });
+/// A trajectory's makeup that may run [programs] and gives [givenTools].
+JsonObject makeupJson({
+  List<String> programs = const ['dart'],
+  List<Object?> givenTools = const [],
+}) => JsonObject.of({
+  'programsNetwork': 'noNetworkOfTheirOwn',
+  'programsItMayRun': programs,
+  'programsItNeeds': <String>[],
+  'givenTools': givenTools,
+});
+
+/// A given tool whose every call runs pandoc, as a makeup carries it.
+const Map<String, Object?> pandocRunToolJson = {
+  'name': 'markdown_to_docx',
+  'description': 'Turns Markdown into a Word document.',
+  'inputSchema': {
+    'additionalProperties': false,
+    'properties': <String, Object?>{},
+    'required': <Object?>[],
+    'type': 'object',
+  },
+  'steps': ['propose', 'run', 'pandoc', '-'],
+};
 
 /// Where the tests' Teams conversation takes posts.
 final teamsPostEndpoint = PostsUnderWebAddress(
@@ -202,3 +219,11 @@ Entry proposalEntry(
 
 /// [entry]'s id as other packages name it.
 EntryId entryIdOf(Entry entry) => entry.entryId;
+
+/// The text a request sends; fails the test for a built file, which has none.
+extension TextOfRequestBody on RequestBody {
+  String get text => switch (this) {
+    TextRequestBody(:final text) => text,
+    BuiltFile() => throw StateError('a built file, not text'),
+  };
+}

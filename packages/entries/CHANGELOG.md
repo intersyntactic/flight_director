@@ -1,3 +1,31 @@
+## 0.5.0
+
+- **Breaking:** on is_flight_rules ^0.33.0, is_web_request_vocabulary
+  ^0.14.0 and is_program_request_vocabulary ^0.8.0. Text reads and built
+  bodies are gone: `GrantedFetch.readingText`, `GrantedWebRequests
+  .withBuiltBodies` and the `readsText` and `buildsBody` allows. Also on
+  is_action_vocabulary ^0.4.1 and is_driver_unit_take_loop ^0.9.1, the first
+  that resolve with program_request 0.8.0.
+- A fetch to a file (`WebFetch.toFile`) is granted by
+  `GrantedFetch.savingToFile`, under a row's `SavesBodyToFile` cap, into a
+  `NumberedSuit`'s fetched files. Its allow writes
+  `savesToFile {mostBytes, suit}` in place of `keeps`.
+- A request whose body is a `BuiltFile` is granted by
+  `GrantedWebRequests.of` with a `sendsBuiltFile` of the row's cap and a
+  `NumberedSuit`, through `GrantedRequest.sendingBuiltFile`. Its allow writes
+  `sendsBuiltFile {mostBytes, suit}` beside `keeps`.
+- `AllowedRun` carries the rules row's `stdout` (`StdoutRoute`) and
+  optional `timeLimit` (`RunTimeLimit`), which the program driver takes from
+  the allow and never from the args.
+- `AllowedRun.refusalOf` holds the run rule deciding, `AllowedRun.of` and
+  reading back all apply: a fetched file's stdout never goes to the outcome,
+  and a run reading a fetched file or writing a built file goes only to a
+  numbered suit's program driver. `of` throws an `ArgumentError` on one.
+- Reading an allow back refuses a built-file send by any method but PUT.
+- Reading an allow back refuses a file grant that is missing, names `root`,
+  has no cap, or sits on a request that doesn't touch a file; and a run with
+  no `stdout`, a route carrying another route's cap, or a zero time limit.
+
 ## 0.4.1
 
 - On is_flight_rules ^0.32.2 and is_web_request_vocabulary ^0.13.2.

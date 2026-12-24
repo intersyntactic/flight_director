@@ -179,5 +179,5 @@ ProposedRequest teamsPost(String text) => ProposedRequest.change(
   method: ChangingMethod.post,
   path: conversation,
   account: hart,
-  body: RequestBody(teamsMessageOf(text), ContentType.json),
+  body: TextRequestBody.of(teamsMessageOf(text), ContentType.json)!,
 );

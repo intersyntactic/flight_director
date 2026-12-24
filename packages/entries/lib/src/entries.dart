@@ -24,6 +24,8 @@ import 'package:is_node_vocabulary/is_node_vocabulary.dart'
 import 'package:is_outcome_vocabulary/is_outcome_vocabulary.dart';
 import 'package:is_program_request_vocabulary/is_program_request_vocabulary.dart';
 import 'package:is_relative_path_vocabulary/is_relative_path_vocabulary.dart';
+import 'package:is_trajectory_os_user_vocabulary/is_trajectory_os_user_vocabulary.dart'
+    show NumberedSuit;
 import 'package:is_web_request_vocabulary/is_web_request_vocabulary.dart';
 
 part 'allow.dart';

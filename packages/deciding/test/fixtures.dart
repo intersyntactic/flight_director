@@ -179,5 +179,13 @@ ProposedRequest teamsPost(String text) => ProposedRequest.change(
   method: ChangingMethod.post,
   path: conversation,
   account: hart,
-  body: RequestBody(teamsMessageOf(text), ContentType.json),
+  body: TextRequestBody.of(teamsMessageOf(text), ContentType.json)!,
 );
+
+/// The text a request sends; fails the test for a built file, which has none.
+extension TextOfRequestBody on RequestBody {
+  String get text => switch (this) {
+    TextRequestBody(:final text) => text,
+    BuiltFile() => throw StateError('a built file, not text'),
+  };
+}

@@ -114,6 +114,8 @@ List<(String, FlightDirectorDecisionOnAction)> eachCase() {
         AllowedRun.of(
           git,
           args,
+          stdout: const StdoutToOutcome(),
+          timeLimit: null,
           programsIn: binFolder,
           by: makeup,
           driver: ProgramDriver(ProgramDriverUser.of(suit)),
@@ -133,6 +135,7 @@ List<(String, FlightDirectorDecisionOnAction)> eachCase() {
                 request: request,
                 rule: const FollowsNoRedirect(),
                 keeps: const KeepsWholeBody(),
+                sendsBuiltFile: null,
                 by: byRow,
               ),
           ])!,
@@ -183,7 +186,10 @@ List<(String, FlightDirectorDecisionOnAction)> eachCase() {
                 teams,
                 method: ChangingMethod.post,
                 path: conversation,
-                body: RequestBody(teamsMessageOf('done'), ContentType.json),
+                body: TextRequestBody.of(
+                  teamsMessageOf('done'),
+                  ContentType.json,
+                )!,
                 keep: BodyToKeep.text,
               ),
             ],
@@ -231,6 +237,8 @@ void main() {
     final run = AllowedRun.of(
       git,
       Args.parse([])!,
+      stdout: const StdoutToOutcome(),
+      timeLimit: null,
       programsIn: binFolder,
       by: makeup,
       driver: ProgramDriver(ProgramDriverUser.of(suit)),
