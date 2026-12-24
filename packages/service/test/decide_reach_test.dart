@@ -743,7 +743,13 @@ void main() {
             runRow(
               reader,
               stdin: const TakesFetchedFile(),
-              flags: [WholeNumberFlag.of('--max-chars', from: 1, to: 20000)!],
+              flags: [
+                WholeNumberFlag.of(
+                  FlagName.parse('--max-chars')!,
+                  from: 1,
+                  to: 20000,
+                )!,
+              ],
               stdout: window,
               timeLimit: limit,
             ),
@@ -788,6 +794,19 @@ void main() {
           ),
         ),
         _refusedNoRowCovers,
+      );
+    });
+
+    test('no row can send a fetched file to the outcome, which would copy '
+        'the whole file into the logbook', () {
+      expect(
+        GrantToRunProgram.of(
+          program: ProgramName.parse('cat')!,
+          stdin: const TakesFetchedFile(),
+          flags: const [],
+          stdout: const StdoutToOutcome(),
+        ),
+        isNull,
       );
     });
 
