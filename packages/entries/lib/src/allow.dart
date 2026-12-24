@@ -198,6 +198,7 @@ final class AllowedRun extends Allow<RunResult> {
 
   /// A run of [program] with [args], starting the file [program] names in
   /// [programsIn], so the file is never one the program does not name.
+  /// Throws an [ArgumentError] when [refusalOf] refuses the run.
   factory AllowedRun.of(
     ProgramName program,
     Args args, {
@@ -208,17 +209,42 @@ final class AllowedRun extends Allow<RunResult> {
     required ProgramDriver driver,
     required DateTime validUntil,
     required List<EntryId> reliedOn,
-  }) => AllowedRun._(
-    program,
-    args,
-    file: programsIn.fileFor(program),
-    stdout: stdout,
-    timeLimit: timeLimit,
-    by: by,
-    driver: driver,
-    validUntil: validUntil,
-    reliedOn: reliedOn,
-  );
+  }) {
+    if (refusalOf(args, stdout, driver) case final why?) {
+      throw ArgumentError.value(stdout, 'stdout', why);
+    }
+    return AllowedRun._(
+      program,
+      args,
+      file: programsIn.fileFor(program),
+      stdout: stdout,
+      timeLimit: timeLimit,
+      by: by,
+      driver: driver,
+      validUntil: validUntil,
+      reliedOn: reliedOn,
+    );
+  }
+
+  /// Why no run of [args] with [stdout] may go to [driver], or null when
+  /// one may. A whole fetched file never goes to the outcome, which the
+  /// logbook keeps. A root suit's folders outlive its trajectories, so a
+  /// fetched file there could be another trajectory's, and a built file
+  /// could be sent by the next one.
+  static String? refusalOf(
+    Args args,
+    StdoutRoute stdout,
+    ProgramDriver driver,
+  ) => switch ((args.stdin, stdout)) {
+    (FetchedFileStdin(), StdoutToOutcome()) =>
+      'a run reading a fetched file sends its stdout to a built file or a '
+          'text window, never the outcome',
+    (FetchedFileStdin(), _) || (_, StdoutToBuiltFile())
+        when driver.suit is! NumberedSuit =>
+      'a run reads a fetched file or writes a built file only in a '
+          'numbered suit',
+    _ => null,
+  };
 
   final ProgramName program;
   final Args args;

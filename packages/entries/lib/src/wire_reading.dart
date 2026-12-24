@@ -110,14 +110,23 @@ Allow<Object> _allowFromJson(Object? raw, AllowHead head, String field) {
         if (!file.isNamedFor(program)) {
           throw FormatException('$at.file: not the file $program names');
         }
+        final args = _namingField(_fromPlain(Args.fromJson))(
+          json.raw('args'),
+          '$at.args',
+        );
+        final stdout = _at(
+          '$at.stdout',
+          () => StdoutRoute.fromJson(json.value('stdout')),
+        );
+        final driver = driverOf(ProgramDriver.named(head.driver));
+        if (AllowedRun.refusalOf(args, stdout, driver) case final why?) {
+          throw FormatException('$at: $why');
+        }
         return AllowedRun._(
           program,
-          _namingField(_fromPlain(Args.fromJson))(json.raw('args'), '$at.args'),
+          args,
           file: file,
-          stdout: _at(
-            '$at.stdout',
-            () => StdoutRoute.fromJson(json.value('stdout')),
-          ),
+          stdout: stdout,
           timeLimit: limited
               ? _at(
                   '$at.timeLimit',
@@ -130,7 +139,7 @@ Allow<Object> _allowFromJson(Object? raw, AllowHead head, String field) {
               '$at.by: not a row, the person or the makeup',
             ),
           },
-          driver: driverOf(ProgramDriver.named(head.driver)),
+          driver: driver,
           validUntil: validUntil,
           reliedOn: reliedOn,
         );

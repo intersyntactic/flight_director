@@ -17,6 +17,10 @@
 - `AllowedRun` carries the rules row's `stdout` (`StdoutRoute`) and
   optional `timeLimit` (`RunTimeLimit`), which the program driver takes from
   the allow and never from the args.
+- `AllowedRun.refusalOf` holds the run rule deciding, `AllowedRun.of` and
+  reading back all apply: a fetched file's stdout never goes to the outcome,
+  and a run reading a fetched file or writing a built file goes only to a
+  numbered suit's program driver. `of` throws an `ArgumentError` on one.
 - Reading an allow back refuses a file grant that is missing, names `root`,
   has no cap, or sits on a request that doesn't touch a file; and a run with
   no `stdout`, a route carrying another route's cap, or a zero time limit.

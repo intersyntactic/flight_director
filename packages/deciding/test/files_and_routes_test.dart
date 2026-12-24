@@ -6,12 +6,14 @@ import 'dart:typed_data';
 
 import 'package:is_action_vocabulary/is_action_vocabulary.dart';
 import 'package:is_content_id/is_content_id.dart' show ObjectId;
+import 'package:is_driver_unit_take_loop/is_driver_unit_take_loop.dart'
+    show ProgramDriver;
 import 'package:is_flight_director_deciding/is_flight_director_deciding.dart';
 import 'package:is_flight_director_entries/is_flight_director_entries.dart';
 import 'package:is_flight_rules/is_flight_rules.dart';
 import 'package:is_program_request_vocabulary/is_program_request_vocabulary.dart';
 import 'package:is_trajectory_os_user_vocabulary/is_trajectory_os_user_vocabulary.dart'
-    show OneUser;
+    show OneUser, ProgramDriverUser;
 import 'package:is_web_address_vocabulary/is_web_address_vocabulary.dart';
 import 'package:is_web_request_vocabulary/is_web_request_vocabulary.dart';
 import 'package:test/test.dart';
@@ -252,6 +254,58 @@ void main() {
           ),
           run: _runGrant(const StdoutToOutcome()),
         ),
+      );
+    });
+
+    test("a ruling that sends a fetched file's stdout to the outcome is "
+        'denied: a whole fetched file never goes into the logbook', () {
+      expect(
+        _deniedFor(
+          decide(
+            proposalOf(
+              RunAction(_reader, Args.parse(const [], stdin: _fetched)!),
+            ),
+            run: _runGrant(const StdoutToOutcome()),
+          ),
+        ),
+        isA<RefusedByRules>(),
+      );
+    });
+
+    test("a recorded allow sending a fetched file's stdout to the outcome, "
+        "or a built-file run readdressed to root's program driver, doesn't "
+        'read back', () {
+      final reading = decide(
+        proposalOf(RunAction(_reader, Args.parse(const [], stdin: _fetched)!)),
+        run: _runGrant(_window),
+      );
+      expect(
+        whyNot(
+          _rewrittenCase(
+            reading,
+            'run',
+            (w) => {
+              ...w,
+              'stdout': {'kind': 'outcome'},
+            },
+          ),
+        ),
+        contains('never the outcome'),
+      );
+
+      final writing = decide(
+        proposalOf(RunAction(_writer, Args.parse(const [])!)),
+        run: _runGrant(_built),
+      );
+      expect(
+        whyNot(
+          rewritten(
+            writing,
+            decisionJson(writing),
+            driver: ProgramDriver(ProgramDriverUser.ofRoot(agency)).name,
+          ),
+        ),
+        contains('only in a numbered suit'),
       );
     });
 

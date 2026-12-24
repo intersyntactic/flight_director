@@ -256,20 +256,6 @@ final class ProposalToDecide implements ReadToDecide {
       },
       RunAction(:final program, :final args) => switch (onRun(action)) {
         Refuse(:final reason, :final reliedOn) => deny(reason, reliedOn),
-        // A root suit's folders outlive its trajectories, so a fetched file
-        // there could be another trajectory's, and a built file could be
-        // sent by the next one.
-        GrantRun(:final stdout, :final reliedOn)
-            when trajectory.suit is! NumberedSuit &&
-                (args.stdin is FetchedFileStdin ||
-                    stdout is StdoutToBuiltFile) =>
-          deny(
-            const RefusedByRules(
-              'a run reads a fetched file or writes a built file only in a '
-              'numbered suit',
-            ),
-            reliedOn,
-          ),
         GrantRun(
           :final by,
           :final programsIn,
@@ -277,17 +263,20 @@ final class ProposalToDecide implements ReadToDecide {
           :final timeLimit,
           :final reliedOn,
         ) =>
-          AllowedRun.of(
-            program,
-            args,
-            programsIn: programsIn,
-            stdout: stdout,
-            timeLimit: timeLimit,
-            by: by,
-            driver: programDriver,
-            validUntil: validUntil,
-            reliedOn: reliedOn,
-          ),
+          switch (AllowedRun.refusalOf(args, stdout, programDriver)) {
+            final why? => deny(RefusedByRules(why), reliedOn),
+            null => AllowedRun.of(
+              program,
+              args,
+              programsIn: programsIn,
+              stdout: stdout,
+              timeLimit: timeLimit,
+              by: by,
+              driver: programDriver,
+              validUntil: validUntil,
+              reliedOn: reliedOn,
+            ),
+          },
       },
       MakeWebRequestsAction(:final requests) => switch (onWebRequests(action)) {
         Refuse(:final reason, :final reliedOn) => deny(reason, reliedOn),
