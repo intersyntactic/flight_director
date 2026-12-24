@@ -9,6 +9,10 @@
 - On is_flight_rules ^0.33.0, is_web_request_vocabulary ^0.14.0 and
   is_program_request_vocabulary ^0.8.0. Text reads and built bodies are
   gone.
+- On is_tool_definition_vocabulary ^0.13.2, so a makeup that gives a run
+  tool is read; under 0.13.1 its trajectory never started. Also on
+  is_action_vocabulary ^0.4.1 and is_driver_unit_take_loop ^0.9.1, the first
+  that resolve with program_request 0.8.0.
 - A run needs both the trajectory's makeup and a `runProgram` row
   (`runGrantFor`), which checks the args and stdin and sets where stdout
   goes and how long the run may take. It is attributed to the row.

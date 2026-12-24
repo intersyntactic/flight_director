@@ -3,7 +3,9 @@
 - **Breaking:** on is_flight_rules ^0.33.0, is_web_request_vocabulary
   ^0.14.0 and is_program_request_vocabulary ^0.8.0. Text reads and built
   bodies are gone: `GrantedFetch.readingText`, `GrantedWebRequests
-  .withBuiltBodies` and the `readsText` and `buildsBody` allows.
+  .withBuiltBodies` and the `readsText` and `buildsBody` allows. Also on
+  is_action_vocabulary ^0.4.1 and is_driver_unit_take_loop ^0.9.1, the first
+  that resolve with program_request 0.8.0.
 - A fetch to a file (`WebFetch.toFile`) is granted by
   `GrantedFetch.savingToFile`, under a row's `SavesBodyToFile` cap, into a
   `NumberedSuit`'s fetched files. Its allow writes
