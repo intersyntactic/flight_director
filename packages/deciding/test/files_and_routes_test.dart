@@ -37,7 +37,10 @@ final _reader = ProgramName.parse('docx_to_text')!;
 final _writer = ProgramName.parse('markdown_to_docx')!;
 final _fetched = FetchedFileStdin(ObjectId.of(Uint8List.fromList([7, 7])));
 final _window = StdoutToTextWindow.upTo(20000)!;
-final _built = StdoutToBuiltFile.upTo(1 << 20)!;
+final _docx = MediaType.parse(
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+)!;
+final _built = StdoutToBuiltFile.upTo(1 << 20, _docx)!;
 final _limit = RunTimeLimit.of(const Duration(seconds: 30))!;
 
 GrantRun _runGrant(StdoutRoute stdout, {RunTimeLimit? timeLimit}) => GrantRun(

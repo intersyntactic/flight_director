@@ -21,6 +21,14 @@
 - A `BuiltFile` body is looked up only among `createFromBuiltFile` rows
   (`createFromBuiltFileGrantFor`, PUT only), refused going as anyone but the
   row's account, and sent following no redirect.
+- A `BuiltFile` is sent only if this trajectory built that file under
+  that exact content type: an outcome extending one of this service's own
+  run allows with a built-file stdout reports `BuiltFileSaved`, and the
+  type is the allow's, the row's signed-off route (`onBuiltFileSaved`,
+  `GrantsReaches.noteBuiltFileSaved`). Rebuilt on replay; the send relies
+  on that outcome. A file another trajectory built, or one sent under any
+  other type, is refused. On is_program_request_vocabulary ^0.8.1 and
+  is_flight_rules ^0.33.1, whose built-file route names its type.
 - On a root suit, whose folders outlive its trajectories, a fetch to a
   file, a built-file send, and a run reading a fetched file or writing a
   built file are each refused.

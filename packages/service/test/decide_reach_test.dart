@@ -29,7 +29,7 @@ import 'package:is_relative_path_vocabulary/is_relative_path_vocabulary.dart';
 import 'package:is_trajectory_os_user_vocabulary/is_trajectory_os_user_vocabulary.dart';
 import 'package:is_web_request_vocabulary/is_web_request_vocabulary.dart';
 import 'package:is_node_vocabulary/is_node_vocabulary.dart'
-    show DecidedBy, PersonAccounts, RuleName;
+    show DecidedBy, PersonAccounts, RuleName, TrajectoryId;
 import 'package:is_account_vocabulary/is_account_vocabulary.dart' show Account;
 import 'package:is_web_address_vocabulary/is_web_address_vocabulary.dart'
     show AddressPrefix, Origin, PathPrefix, WebPath;
@@ -579,9 +579,82 @@ void main() {
       body: body ?? file,
       keep: BodyToKeep.text,
     );
-    WebRequestsRuling ruled(ProposedRequest request, {List<Rule>? rules}) =>
-        _grants(version: _rulesVersion(rules: rules ?? [createRow]))
-            .onWebRequests(_trajectory, _makes([request]));
+    final builtOutcome = fakeEntryId(Uint8List.fromList([9, 9]));
+    final docxMedia = MediaType.parse(docx.value)!;
+    // A ruling with [file] built as docx on [builtOn], by default the
+    // trajectory the send is decided for.
+    WebRequestsRuling ruled(
+      ProposedRequest request, {
+      List<Rule>? rules,
+      TrajectoryId? builtOn,
+      bool built = true,
+    }) {
+      final grants = _grants(
+        version: _rulesVersion(rules: rules ?? [createRow]),
+      );
+      if (built) {
+        grants.noteBuiltFileSaved(
+          builtOn ?? _trajectory,
+          sha256: file.sha256,
+          contentType: docxMedia,
+          outcome: builtOutcome,
+        );
+      }
+      return grants.onWebRequests(_trajectory, _makes([request]));
+    }
+
+    Matcher refusedAsNotBuilt() => isA<Refuse>().having(
+      (r) => r.reason,
+      'reason',
+      isA<RefusedByRules>().having(
+        (r) => r.why,
+        'why',
+        contains('a file this trajectory built'),
+      ),
+    );
+
+    test('refuses a file this trajectory never built', () {
+      expect(
+        ruled(sending('$inFolder$failing'), built: false),
+        refusedAsNotBuilt(),
+      );
+    });
+
+    test('refuses a file another trajectory built', () {
+      expect(
+        ruled(
+          sending('$inFolder$failing'),
+          builtOn: fakeTrajectoryId(Uint8List.fromList([4, 5, 6])),
+        ),
+        refusedAsNotBuilt(),
+      );
+    });
+
+    test('refuses the built file under any other content type, even one '
+        'differing only in case', () {
+      for (final other in [
+        'text/html',
+        'Application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      ]) {
+        expect(
+          ruled(
+            sending(
+              '$inFolder$failing',
+              body: BuiltFile(file.sha256, ContentType.parse(other)!),
+            ),
+          ),
+          refusedAsNotBuilt(),
+          reason: other,
+        );
+      }
+    });
+
+    test("a granted send relies on the outcome that built its file", () {
+      expect(switch (ruled(sending('$inFolder$failing'))) {
+        GrantWebRequests(:final reliedOn) => reliedOn,
+        Refuse(:final reason) => fail('refused: ${reason.why}'),
+      }, contains(builtOutcome));
+    });
 
     test("grants a PUT of a built file that refuses to overwrite, with the "
         "row's cap and no redirect", () {

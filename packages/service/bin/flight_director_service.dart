@@ -135,6 +135,7 @@ Future<void> main() async {
           ),
       onProgramDriverServing: grants.noteProgramDriverServing,
       onProgramDriverStopped: grants.noteProgramDriverStopped,
+      onBuiltFileSaved: grants.noteBuiltFileSaved,
       onRulesVersion: grants.noteRulesVersion,
       onCallSettingsChosen: grants.noteAllowedCallSettingsChoice,
       writeAllowedCallSettingsChoice: writer.writeAllowedCallSettingsChoice,
