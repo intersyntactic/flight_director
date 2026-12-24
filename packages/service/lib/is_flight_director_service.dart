@@ -19,25 +19,6 @@
 /// the flight director's whole concern.
 library;
 
-// A caller can't run the flight director without writing its rulings, which take a
-// Reach and return a Grant or a Refuse, so these types are part of this
-// package's interface in practice, not just its own. Dart
-// only lets a caller import its own direct dependencies, and these
-// packages are pinned here for reasons specific to this repo (see
-// pubspec.yaml); re-exporting them keeps a caller from having to repeat
-// that pin itself, with the two drifting apart if it ever changes here.
-export 'package:is_flight_director_deciding/is_flight_director_deciding.dart';
-export 'package:is_flight_director_entries/is_flight_director_entries.dart';
-export 'package:is_flight_rules/is_flight_rules.dart';
-export 'package:is_file_request_vocabulary/is_file_request_vocabulary.dart'
-    hide ServiceResult;
-export 'package:is_model_vocabulary/is_model_vocabulary.dart';
-export 'package:is_outcome_vocabulary/is_outcome_vocabulary.dart';
-export 'package:is_program_request_vocabulary/is_program_request_vocabulary.dart';
-export 'package:is_relative_path_vocabulary/is_relative_path_vocabulary.dart';
-export 'package:is_trajectory_os_user_vocabulary/is_trajectory_os_user_vocabulary.dart';
-export 'package:is_web_request_vocabulary/is_web_request_vocabulary.dart';
-
 export 'src/flight_director.dart';
 export 'src/decide_reach.dart';
 export 'src/entry_index.dart';

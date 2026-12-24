@@ -2,6 +2,10 @@
 
 ## 0.16.0
 
+- **Breaking:** no longer re-exports is_flight_director_deciding,
+  is_flight_director_entries, is_flight_rules or the file_request, model,
+  outcome, program_request, relative_path, trajectory_os_user and
+  web_request vocabularies. Import each directly.
 - On is_flight_rules ^0.33.0, is_web_request_vocabulary ^0.14.0 and
   is_program_request_vocabulary ^0.8.0. Text reads and built bodies are
   gone.

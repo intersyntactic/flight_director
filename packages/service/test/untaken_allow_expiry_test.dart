@@ -5,6 +5,9 @@ import 'package:is_agent_loop_entries/is_agent_loop_entries.dart'
     show ActionProposedByAgentLoop;
 import 'package:is_content_id/is_content_id.dart' show ObjectId;
 import 'package:is_flight_director_service/is_flight_director_service.dart';
+import 'package:is_flight_director_deciding/is_flight_director_deciding.dart';
+import 'package:is_flight_director_entries/is_flight_director_entries.dart';
+import 'package:is_flight_rules/is_flight_rules.dart';
 import 'package:is_logbook_client/is_logbook_client.dart';
 import 'package:is_logbook_vocabulary/is_logbook_vocabulary.dart'
     show Kind, SenderWritableKind;

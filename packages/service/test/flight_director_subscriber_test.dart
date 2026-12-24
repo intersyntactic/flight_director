@@ -32,6 +32,14 @@ import 'package:is_docking_station_entries/is_docking_station_entries.dart'
 import 'package:is_driver_unit_take_loop/is_driver_unit_take_loop.dart'
     show FileDriver, ModelDriver;
 import 'package:is_flight_director_service/is_flight_director_service.dart';
+import 'package:is_flight_director_deciding/is_flight_director_deciding.dart';
+import 'package:is_flight_director_entries/is_flight_director_entries.dart';
+import 'package:is_flight_rules/is_flight_rules.dart';
+import 'package:is_model_vocabulary/is_model_vocabulary.dart';
+import 'package:is_outcome_vocabulary/is_outcome_vocabulary.dart';
+import 'package:is_relative_path_vocabulary/is_relative_path_vocabulary.dart';
+import 'package:is_trajectory_os_user_vocabulary/is_trajectory_os_user_vocabulary.dart';
+import 'package:is_web_request_vocabulary/is_web_request_vocabulary.dart';
 import 'package:is_logbook_client/is_logbook_client.dart';
 import 'package:is_logbook_vocabulary/is_logbook_vocabulary.dart'
     show

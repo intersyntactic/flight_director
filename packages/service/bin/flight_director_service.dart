@@ -30,6 +30,7 @@ import 'dart:io';
 
 import 'package:is_account_vocabulary/is_account_vocabulary.dart' show Account;
 import 'package:is_flight_director_service/is_flight_director_service.dart';
+import 'package:is_trajectory_os_user_vocabulary/is_trajectory_os_user_vocabulary.dart';
 import 'package:is_driver_unit_take_loop/is_driver_unit_take_loop.dart'
     show ModelDriver;
 import 'package:is_logbook_client/is_logbook_client.dart' show LogbookReader;
