@@ -160,6 +160,13 @@ Allow<Object> _allowFromJson(Object? raw, AllowHead head, String field) {
                 'by',
               });
               final request = decodeProposedRequest(one.value('request'));
+              // A built file is granted only by a createFromBuiltFile row,
+              // which answers PUT alone.
+              if (sends && request.method.changing != ChangingMethod.put) {
+                throw FormatException(
+                  '$path.request.method: a built file is sent only by PUT',
+                );
+              }
               final keeps = decodeResponseBodyRule(one.value('keeps'));
               if (!keeps.pairsWith(request.keep)) {
                 throw FormatException(

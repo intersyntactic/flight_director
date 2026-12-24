@@ -128,7 +128,8 @@ void main() {
   });
 
   test('a recorded allow without its send, naming the root suit, with no cap, '
-      "or with a send on a plain request, doesn't read back", () {
+      "with a send on a plain request, or sent by any method but PUT, "
+      "doesn't read back", () {
     final decided = _decided(_sending(), sends: _cap);
     final asWritten =
         decisionJson(decided)['makeWebRequests']!
@@ -165,6 +166,24 @@ void main() {
       ),
       isNotNull,
     );
+    final request =
+        one['request']! as Map<String, Object?>; // cast-ok: as written
+    for (final method in [
+      ChangingMethod.post,
+      ChangingMethod.patch,
+      ChangingMethod.delete,
+    ]) {
+      expect(
+        whyNot(
+          withRequest({
+            ...one,
+            'request': {...request, 'method': encodeMethod(method.method)},
+          }),
+        ),
+        contains('only by PUT'),
+        reason: method.name,
+      );
+    }
 
     final plain = _decided(
       _sending(body: TextRequestBody.of('{}', ContentType.json)!),
