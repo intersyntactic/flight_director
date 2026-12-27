@@ -813,6 +813,16 @@ void main() {
     );
     final drawingRules = _rulesVersion(rules: [runRow(drawing)]);
 
+    test('a run the makeup lists is refused NoRulesEntry while no rules '
+        'version is in force', () {
+      final grants = _grants(makeup: _makeup(programsItMayRun: [drawing]))
+        ..noteProgramDriverServing(_suit1Driver, _runA, folder);
+      expect(
+        grants.onRun(_trajectory, suitNumbered(1), runningDrawing),
+        isA<Refuse>().having((r) => r.reason, 'reason', isA<NoRulesEntry>()),
+      );
+    });
+
     test('a run is granted by the row for a program the makeup also lists '
         "in programsItMayRun, from the folder its suit's program driver "
         "serves, with the row's stdout and time limit", () {
