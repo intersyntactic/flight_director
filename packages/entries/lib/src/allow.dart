@@ -351,33 +351,59 @@ final class AllowedModelCall extends Allow<ModelOutput> {
   Object? _outputToJson(ModelOutput output) => output.toJson();
 }
 
-/// A post into the trajectory's own conversation: exactly what [granted]
-/// holds, drawn from this proposal's content by the endpoint's writer when
-/// it was decided, posted to the endpoint the docking station recorded, as
-/// the account the ruling granted. Sent by the web driver, as web requests,
-/// so [granted] is never a post through a driver.
+/// A post, or an approval card, into the trajectory's own conversation:
+/// exactly what [granted] holds, checked against its signed-off shape when
+/// it was decided, and carried by the driver that shape names.
 final class AllowedPost extends Allow<List<PostedMessage>> {
   AllowedPost._(
     this.granted, {
+    required this.driver,
     required this.by,
     required DateTime validUntil,
     required List<EntryId> reliedOn,
   }) : super._(validUntil, reliedOn);
 
-  factory AllowedPost.of(
-    GrantToPostAsWebRequests granted, {
-    required AllowedByRow by,
+  /// [granted] allowed by [by]; null unless:
+  ///
+  /// - the driver its shape names is one that sends a post the way
+  ///   [GrantToPost.sending] says: the web driver sends web requests, and
+  ///   xflow's driver hands bodies to a conversation;
+  /// - a card is allowed by a row, since a card never waits on a person;
+  /// - it is not a piece of a model call's text, which is no post.
+  static AllowedPost? of(
+    GrantToPost granted, {
+    required AllowedByRowOrPerson by,
     required DateTime validUntil,
     required List<EntryId> reliedOn,
-  }) = AllowedPost._;
+  }) {
+    final driver = _driverSending(granted);
+    if (driver == null || granted.streamPosition != null) return null;
+    if (granted.content is ApprovalCardContent && by is! AllowedByRow) {
+      return null;
+    }
+    return AllowedPost._(
+      granted,
+      driver: driver,
+      by: by,
+      validUntil: validUntil,
+      reliedOn: reliedOn,
+    );
+  }
 
-  final GrantToPostAsWebRequests granted;
+  final GrantToPost granted;
 
-  /// The row that let it through.
-  final AllowedByRow by;
+  /// The row that let it through, or the person whose okay the row needed.
+  final AllowedByRowOrPerson by;
 
+  /// The driver [granted]'s shape names.
   @override
-  WebDriver get driver => WebDriver.web;
+  final Driver driver;
+
+  static Driver? _driverSending(GrantToPost granted) =>
+      switch (granted.sending) {
+        PostSentAsWebRequests() => WebDriver.named(granted.driver),
+        PostBodiesToConversation() => XflowDriver.named(granted.driver),
+      };
 
   @override
   Object? _outputToJson(List<PostedMessage> output) => [

@@ -1,3 +1,25 @@
+## 0.6.0
+
+- **Breaking:** on is_conversation_vocabulary ^0.17.0, is_flight_rules
+  ^0.34.0, is_action_vocabulary ^0.6.0, is_agent_loop_entries ^0.6.0,
+  is_logbook_vocabulary ^0.12.0, is_model_vocabulary ^0.11.1,
+  is_outcome_vocabulary ^0.6.0, is_web_request_vocabulary ^0.15.0,
+  is_program_request_vocabulary ^0.9.0 and is_file_request_vocabulary
+  ^0.10.0.
+- **Breaking:** the drivers come from is_driver_vocabulary, and the package
+  no longer depends on is_driver_unit_take_loop.
+- **Breaking:** `AllowedPost` holds a `GrantToPost`, and its `driver` is the
+  one the post's shape names: the web driver for web requests, xflow's for
+  bodies handed to a conversation. `AllowedPost.of` is null for any other
+  pairing, for a streamed piece, and for an approval card not allowed by a
+  row. Its `by` may be a person.
+- **Breaking:** `FlightDirectorDecisionEntry.readFromHistory` takes the
+  deployment's `modelDrivers`, and refuses a model call allowed to a driver
+  that isn't one of them. A driver reading with `readForDriver` passes
+  nothing new.
+- An allowed approval card is an `AllowedPost`. Its entry holds the card's
+  two secrets, which its driver needs; `describe` never prints them.
+
 ## 0.5.0
 
 - **Breaking:** on is_flight_rules ^0.33.0, is_web_request_vocabulary

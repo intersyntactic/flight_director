@@ -17,11 +17,18 @@ sealed class FlightDirectorDecisionEntry {
   /// [body] read back whole, as the flight director reads its own history:
   /// a decision of any kind, to any driver, or a refusal. Not for a driver,
   /// which reads with [FlightDirectorDecisionOnAction.readForDriver].
-  /// Throws a [FormatException] naming the part.
+  /// [modelDrivers] are the model drivers the deployment declares: a model
+  /// call allowed to any other name is refused. Throws a [FormatException]
+  /// naming the part.
   static FlightDirectorDecisionEntry readFromHistory(
-    Uint8List body, [
+    Uint8List body, {
+    required Iterable<ModelDriver> modelDrivers,
     String field = 'decided',
-  ]) => _readEntry(_decisionBody(body, field), field);
+  }) => _readEntry(
+    _decisionBody(body, field),
+    (name) => modelDrivers.where((d) => d.name == name).firstOrNull,
+    field,
+  );
 }
 
 /// The id the logbook names [stored] by: [ObjectId.of] its bytes, header and
@@ -38,7 +45,11 @@ DecisionBody _decisionBody(Uint8List body, String field) =>
 /// [parsed] read as [FlightDirectorDecisionEntry.toEntryBody] wrote it: the
 /// head only is_logbook_vocabulary reads, then one line of JSON. A
 /// refusal's line holds `undecided` alone, and only under a deny head.
-FlightDirectorDecisionEntry _readEntry(DecisionBody parsed, String field) {
+FlightDirectorDecisionEntry _readEntry(
+  DecisionBody parsed,
+  _ModelDriverNamed modelDriverNamed,
+  String field,
+) {
   final json = _oneJsonLine(parsed.rest, field);
   final entry = EntryId.parse(parsed.proposal.hex)!; // same digest
   if (!json.has('undecided')) {
@@ -46,6 +57,7 @@ FlightDirectorDecisionEntry _readEntry(DecisionBody parsed, String field) {
       json,
       parsed.head,
       entry,
+      modelDriverNamed,
       field,
     );
   }
@@ -348,7 +360,12 @@ final class FlightDirectorDecisionOnAction extends FlightDirectorDecisionEntry {
       case AllowHead():
         break;
     }
-    return switch (_readEntry(parsed, field)) {
+    final entry = _readEntry(
+      parsed,
+      (name) => driver is ModelDriver && driver.name == name ? driver : null,
+      field,
+    );
+    return switch (entry) {
       FlightDirectorDecisionOnAction(decision: final Allow<Object> allow) &&
               final entry
           when allow.driver.name == driver.name =>
@@ -370,12 +387,14 @@ final class FlightDirectorDecisionOnAction extends FlightDirectorDecisionEntry {
     JsonObject json,
     DecisionHead head,
     EntryId proposed,
+    _ModelDriverNamed modelDriverNamed,
     String field,
   ) => _at(field, () {
     _exactly(field, json, const {'trajectory', 'place', 'decision'});
     final decision = _decisionFromJson(
       json.raw('decision'),
       head,
+      modelDriverNamed,
       '$field.decision',
     );
     return FlightDirectorDecisionOnAction._(
@@ -408,7 +427,10 @@ final class FlightDirectorDecisionOnAction extends FlightDirectorDecisionEntry {
     AllowedModelCall(:final call, :final driver) =>
       'allow model call ${call.request.hex} through $driver',
     AllowedPost(:final granted, :final driver) =>
-      'allow post as ${granted.asAccount.name} through $driver',
+      'allow ${switch (granted.content) {
+        PostContent() => 'post',
+        ApprovalCardContent() => 'approval card',
+      }} as ${granted.asAccount.name} through $driver',
     Deny(:final action, :final why) => 'deny ${_actionName(action)}: $why',
   };
 }
@@ -446,6 +468,8 @@ String _actionName(Action<Object> action) => switch (action) {
   FetchAction(:final fetch) => 'fetch from ${fetch.origin.value}',
   AskTheModelAction() => 'model call',
   PostAction() => 'post',
+  PostApprovalCardAction(:final deniedProposal) =>
+    'approval card for ${deniedProposal.hex}',
 };
 
 /// [decision] as its entry's JSON line holds it, beside the head that says

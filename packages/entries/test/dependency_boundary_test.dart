@@ -47,8 +47,7 @@ bool _allowed(String target) {
       'is_agent_loop_entries',
       'is_content_id',
       'is_conversation_vocabulary',
-      // Only for its driver identities, which no vocabulary holds yet.
-      'is_driver_unit_take_loop',
+      'is_driver_vocabulary',
       'is_file_request_vocabulary',
       'is_flight_rules',
       'is_logbook_vocabulary',

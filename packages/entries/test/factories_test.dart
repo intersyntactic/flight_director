@@ -5,8 +5,7 @@ import 'package:is_action_vocabulary/is_action_vocabulary.dart';
 import 'package:is_agent_loop_entries/is_agent_loop_entries.dart';
 import 'package:is_content_id/is_content_id.dart';
 import 'package:is_conversation_vocabulary/is_conversation_vocabulary.dart';
-import 'package:is_driver_unit_take_loop/is_driver_unit_take_loop.dart'
-    show FileDriver, ModelDriver, ProgramDriver;
+import 'package:is_driver_vocabulary/is_driver_vocabulary.dart';
 import 'package:is_file_request_vocabulary/is_file_request_vocabulary.dart';
 import 'package:is_flight_director_entries/is_flight_director_entries.dart';
 import 'package:is_flight_rules/is_flight_rules.dart';
@@ -18,7 +17,6 @@ import 'package:is_program_request_vocabulary/is_program_request_vocabulary.dart
 import 'package:is_relative_path_vocabulary/is_relative_path_vocabulary.dart';
 import 'package:is_trajectory_os_user_vocabulary/is_trajectory_os_user_vocabulary.dart'
     show Agency, FileDriverUser, NumberedSuit, ProgramDriverUser;
-import 'package:is_web_address_vocabulary/is_web_address_vocabulary.dart';
 import 'package:is_web_request_vocabulary/is_web_request_vocabulary.dart';
 import 'package:test/test.dart';
 
@@ -32,7 +30,24 @@ final until = DateTime.utc(2026, 12, 7, 12);
 final makeup = AllowedByMakeup(admission: fixtureEntryId('the admission'));
 final git = ProgramName.parse('git')!;
 final binFolder = ProgramsFolder.parse('/usr/bin')!;
-final modelDriver = ModelDriver.named(DriverName.parse('claude-code-driver')!)!;
+final modelDriver = ModelDriver.declared(
+  DriverName.parse('claude-code-driver')!,
+)!;
+final byPerson = AllowedByPerson(
+  PersonName.parse('nick')!,
+  approval: fixtureEntryId('the approval'),
+  rule: byRow.rule,
+  rules: rules,
+);
+
+/// [granted] allowed by [by], which it can be.
+AllowedPost allowing(GrantToPost granted, {AllowedByRowOrPerson? by}) =>
+    AllowedPost.of(
+      granted,
+      by: by ?? byRow,
+      validUntil: until,
+      reliedOn: const [],
+    )!;
 
 /// [action] as the logbook stores the proposal.
 Uint8List storedProposal(Action<Object> action) => utf8.encode(
@@ -63,9 +78,6 @@ List<(String, FlightDirectorDecisionOnAction)> eachCase() {
     final ModelRequestAsRead r => r,
     ModelRequestReadNotAsNamed(:final why) => throw StateError('$why'),
   };
-  final endpoint = PostsUnderWebAddress(
-    AddressPrefix.of(teams, PathPrefix.parse('/v3/conversations/c/')!),
-  );
   final content = PostContent(text: PostText.parse('done')!);
   return [
     (
@@ -153,7 +165,7 @@ List<(String, FlightDirectorDecisionOnAction)> eachCase() {
             fetch,
             const FollowsNoRedirect(),
             const KeepsWholeBody(),
-            const AllowedByPerson(),
+            byPerson,
           )!,
           validUntil: until,
           reliedOn: const [],
@@ -173,32 +185,22 @@ List<(String, FlightDirectorDecisionOnAction)> eachCase() {
         ),
       ),
     ),
+    ('post', answering(PostAction(content), allowing(postBy('web-driver')))),
     (
-      'post',
+      "post through xflow's driver, okayed by a person",
       answering(
         PostAction(content),
-        AllowedPost.of(
-          GrantToPostUnderWebAddress.of(
-            endpoint,
-            asAccount: hart,
-            drawn: [
-              ProposedRequest.change(
-                teams,
-                method: ChangingMethod.post,
-                path: conversation,
-                body: TextRequestBody.of(
-                  teamsMessageOf('done'),
-                  ContentType.json,
-                )!,
-                keep: BodyToKeep.text,
-              ),
-            ],
-            readingRule: teamsReadingRule,
-          )!,
-          by: byRow,
-          validUntil: until,
-          reliedOn: const [],
+        allowing(postBy('xflow-driver', toConversation: true), by: byPerson),
+      ),
+    ),
+    (
+      'approval card',
+      answering(
+        PostApprovalCardAction(
+          deniedProposal: fixtureEntryId('the denied proposal'),
+          why: PostText.parse('the customer asked')!,
         ),
+        allowing(approvalCard()),
       ),
     ),
     (
@@ -217,7 +219,10 @@ void main() {
       test('$name: reads back to the same bytes', () {
         final body = d.toEntryBody();
         expect(
-          FlightDirectorDecisionEntry.readFromHistory(body).toEntryBody(),
+          FlightDirectorDecisionEntry.readFromHistory(
+            body,
+            modelDrivers: [modelDriver],
+          ).toEntryBody(),
           body,
         );
       });
@@ -272,7 +277,10 @@ void main() {
       test('$name: refuses the entry those bytes are, and reads back', () {
         expect(refusal.entry, id);
         expect(
-          FlightDirectorDecisionEntry.readFromHistory(refusal.toEntryBody()),
+          FlightDirectorDecisionEntry.readFromHistory(
+            refusal.toEntryBody(),
+            modelDrivers: const [],
+          ),
           refusal,
         );
       });
@@ -315,6 +323,107 @@ void main() {
           body,
           FileDriver(FileDriverUser.of(NumberedSuit.of(agency, 2)!)),
         ),
+        isA<NotForThisDriver>(),
+      );
+    });
+  });
+
+  group('a post is allowed only to a driver that can carry it', () {
+    AllowedPost? allow(GrantToPost granted, {AllowedByRowOrPerson? by}) =>
+        AllowedPost.of(
+          granted,
+          by: by ?? byRow,
+          validUntil: until,
+          reliedOn: const [],
+        );
+
+    test('the driver its shape names', () {
+      expect(allow(postBy('web-driver'))!.driver, WebDriver.web);
+      expect(
+        allow(postBy('xflow-driver', toConversation: true))!.driver,
+        XflowDriver.xflow,
+      );
+    });
+
+    test('never one that sends posts the other way', () {
+      expect(allow(postBy('xflow-driver')), isNull);
+      expect(allow(postBy('web-driver', toConversation: true)), isNull);
+    });
+
+    test('never one that carries no posts', () {
+      expect(allow(postBy('claude-code-driver')), isNull);
+    });
+
+    test('never a piece of a model call, which is not a post', () {
+      expect(allow(streamedPiece()), isNull);
+    });
+
+    test('a post may be okayed by a person; a card never waits on one', () {
+      expect(allow(postBy('web-driver'), by: byPerson), isNotNull);
+      expect(allow(approvalCard()), isNotNull);
+      expect(allow(approvalCard(), by: byPerson), isNull);
+    });
+
+    test("a card's line for a log holds neither of its secrets", () {
+      final card = answering(
+        PostApprovalCardAction(
+          deniedProposal: fixtureEntryId('the denied proposal'),
+          why: PostText.parse('the customer asked')!,
+        ),
+        allow(approvalCard())!,
+      );
+      // They are in the entry, which is how its driver gets them.
+      expect(utf8.decode(card.toEntryBody()), contains('01' * 32));
+      expect(card.describe(), contains('approval card'));
+      for (final secret in ['01' * 32, '02' * 32]) {
+        expect(card.describe(), isNot(contains(secret)));
+      }
+    });
+
+    test('read back, one whose head names another driver is refused', () {
+      final body = utf8.decode(
+        answering(
+          PostAction(PostContent(text: PostText.parse('done')!)),
+          allow(postBy('xflow-driver', toConversation: true))!,
+        ).toEntryBody(),
+      );
+      // The head comes first, so this changes it and not the shape.
+      final swapped = body.replaceFirst('xflow-driver', 'web-driver');
+      expect(swapped, isNot(body));
+      expect(
+        () => FlightDirectorDecisionEntry.readFromHistory(
+          utf8.encode(swapped),
+          modelDrivers: const [],
+        ),
+        throwsFormatException,
+      );
+    });
+  });
+
+  group("a model call's driver is one that was declared", () {
+    final body = eachCase()
+        .firstWhere((c) => c.$1 == 'model call')
+        .$2
+        .toEntryBody();
+    final another = ModelDriver.declared(DriverName.parse('chat-gpt-driver')!)!;
+
+    test('history refuses a name that is not', () {
+      expect(
+        () => FlightDirectorDecisionEntry.readFromHistory(
+          body,
+          modelDrivers: [another],
+        ),
+        throwsFormatException,
+      );
+    });
+
+    test('the driver itself reads it, and another skips it', () {
+      expect(
+        FlightDirectorDecisionOnAction.readForDriver(body, modelDriver),
+        isA<ForThisDriver>(),
+      );
+      expect(
+        FlightDirectorDecisionOnAction.readForDriver(body, another),
         isA<NotForThisDriver>(),
       );
     });
