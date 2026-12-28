@@ -1,18 +1,15 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:checked_json/checked_json.dart';
 import 'package:is_action_vocabulary/is_action_vocabulary.dart'
     show ModelRequestEntryId;
 import 'package:is_agent_loop_entries/is_agent_loop_entries.dart'
     show ModelRequestFromPieces, ModelRequestPiece, TextFromPieces;
 import 'package:is_content_id/is_content_id.dart' show ObjectId;
-import 'package:is_conversation_vocabulary/is_conversation_vocabulary.dart'
-    show
-        AddressInExternalSystem,
-        GrantToPostThroughDriver,
-        PostsThroughDriverToAddress,
-        PostText;
-import 'package:is_flight_rules/is_flight_rules.dart' show AllowedByRow;
+import 'package:is_conversation_vocabulary/is_conversation_vocabulary.dart';
+import 'package:is_flight_rules/is_flight_rules.dart'
+    show AllowedByPerson, AllowedByRow, TrajectoryAddress;
 import 'package:is_logbook_vocabulary/is_logbook_vocabulary.dart';
 import 'package:is_model_vocabulary/is_model_vocabulary.dart'
     show ModelAndAccount, ModelName;
@@ -116,16 +113,6 @@ final sonnet = ModelAndAccount(
   account: Account.parse('nick-claude-team')!,
   model: ModelName.parse('claude-sonnet-5-5')!,
 );
-final ownWhatsApp = PostsThroughDriverToAddress(
-  AddressInExternalSystem.parse('whatsapp:61400000000@s.whatsapp.net')!,
-);
-
-/// A post to [ownWhatsApp] as [hart], drawn as one piece.
-final postToWhatsApp = GrantToPostThroughDriver.of(
-  ownWhatsApp,
-  asAccount: hart,
-  pieces: [PostText.parse('done')!],
-)!;
 final teams = Origin.parse('https://smba.trafficmanager.net')!;
 final conversation = WebPath.parse('/v3/conversations/c/activities')!;
 
@@ -189,3 +176,90 @@ extension TextOfRequestBody on RequestBody {
     BuiltFile() => throw StateError('a built file, not text'),
   };
 }
+
+final conversationPin = PinName.parse('conversation')!;
+
+/// Where a trajectory's posts go in these tests.
+final postEndpoint = PostEndpoint.of(PlatformName.parse('teams')!, {
+  conversationPin: 'c',
+})!;
+
+/// A post shape whose driver is [driver], sent as web requests to Teams, or
+/// handed to the pinned conversation when [toConversation]. Its one body
+/// holds each of [body]'s nodes.
+PostShape shapeFor(
+  String driver, {
+  bool toConversation = false,
+  required Map<String, Object?> body,
+}) => PostShape.fromJson(
+  JsonValue.parse({
+    'platform': 'teams',
+    'driver': driver,
+    if (toConversation)
+      'toConversation': {'pinned': 'conversation'}
+    else
+      'webRequests': {
+        'address': {
+          'base': {'literal': 'https://smba.trafficmanager.net/v3/'},
+          'segments': [
+            {'literal': 'conversations'},
+            {'pinned': 'conversation'},
+            {'literal': 'activities'},
+          ],
+        },
+        'response': jsonDecode(jsonEncode(teamsReadingRule.toJson())),
+      },
+    'escapeTables': {'plain': <String, Object?>{}},
+    'templates': {
+      'body': {'object': body},
+    },
+    'body': 'body',
+    'maxRequestsPerPost': 1,
+  }),
+);
+
+/// A text slot cut from [source].
+Map<String, Object?> textFrom(String source) => {
+  'text': {
+    'escape': 'plain',
+    'maxLength': 200,
+    'nonEmpty': true,
+    'source': source,
+  },
+};
+
+/// The conversation every trajectory in these tests that posts is on.
+final TrajectoryAddress teamsAddress = (
+  address: AddressInExternalSystem.parse('teams:c')!,
+  containingAddress: null,
+  postEndpoint: postEndpoint,
+);
+
+/// The shape a post goes through the web driver in.
+final webShape = shapeFor('web-driver', body: {'text': textFrom('post')});
+
+/// The shape a post goes to its conversation through xflow's driver in.
+final xflowShape = shapeFor(
+  'xflow-driver',
+  toConversation: true,
+  body: {'text': textFrom('post')},
+);
+
+/// A connector's drawing on the trajectory [on], of one body for each of
+/// [texts].
+DrawnPost drawingOf(List<String> texts, {String on = 'started root'}) =>
+    DrawnPost.of(
+      trajectory: idOf(on),
+      drawingRequest: fixtureEntryId('the drawing request'),
+      bodies: [
+        for (final text in texts) JsonObject.of({'text': text}),
+      ],
+    )!;
+
+/// An okay from a person a row names.
+final byPerson = AllowedByPerson(
+  PersonName.parse('nick')!,
+  approval: fixtureEntryId('an approval'),
+  rule: byRow.rule,
+  rules: rules,
+);

@@ -13,7 +13,7 @@ resolution: workspace
 
 dependencies:
   checked_json: ^0.7.6
-  is_account_vocabulary: ^0.2.0
+  is_account_vocabulary: ^0.3.0
   is_action_vocabulary: ^0.6.0
   is_agent_loop_entries: ^0.6.0
   is_content_id: ^0.2.1

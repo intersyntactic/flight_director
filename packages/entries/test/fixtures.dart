@@ -324,7 +324,7 @@ GrantToPost _granted(
   content: content,
   drawn: DrawnPost.of(
     trajectory: idOf('started root'),
-    post: fixtureEntryId('the post asked for'),
+    drawingRequest: fixtureEntryId('the drawing request'),
     bodies: [JsonObject.of(body)],
   )!,
   streamPosition: streamPosition,
