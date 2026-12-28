@@ -1,5 +1,33 @@
 # Changelog
 
+## Unreleased
+
+- **Breaking:** `FLIGHT_DIRECTOR_MODEL_DRIVER_USERS` is now
+  `FLIGHT_DIRECTOR_MODEL_DRIVER_BY_ACCOUNT_FILE`. The file's contents are
+  unchanged.
+- **Breaking:** `runFlightDirectorService` takes `modelDriversByAccount` in
+  place of `modelDriverOf`: the same drivers a call may go to are the ones
+  its history is read back against. `webAddressPosts` and `pinnedBodyPosts`
+  are gone, with `PinnedBodyPostWriters` and the is_teams_posting
+  dependency.
+- **Breaking:** `onTrajectoryStarted` hands over one `TrajectoryAddress`,
+  which holds the post endpoint, in place of the two apart.
+- **Breaking:** a post is allowed only as its connector draws it. The
+  service asks with a `DrawingRequest`, waits up to 30 seconds for the
+  answer, and decides on it under the rules then in force. `onPost` answers
+  a `PostLookup`, and `writeDrawingRequest` is required. Set
+  `FLIGHT_DIRECTOR_DRAWS_POSTS_FOR` to the platforms whose connector draws
+  here: unset, every post is denied.
+- A model call streams when a rules row lets its trajectory and its driver's
+  running process says it can. Straight after the call's allow the service
+  writes a `LiveTextPermission` to the driver the row's shape names
+  (`writeLiveTextPermission`). It never sees the text. When the logbook keeps
+  no permission, the call goes on and its reply arrives whole.
+- An action whose rules row needs a person's okay is denied, since the
+  service doesn't ask for one yet.
+- On the r5 vocabularies, among them rules table format v6. A person's
+  verdict on an approval card is read and answers nothing yet.
+
 ## 0.16.1
 
 - On is_flight_rules ^0.33.2.

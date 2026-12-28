@@ -2,9 +2,10 @@ part of 'entries.dart';
 
 /// What the flight director keeps as a
 /// [FlightDirectorDecisionOnAction.kind] logbook entry: a decision on a
-/// proposal it read and ruled on, or its refusal of an entry it did not
-/// decide. The logbook accepts either as the one decision on that entry,
-/// and the outcome answering the entry extends it.
+/// proposal it read and ruled on, its refusal of an entry it did not
+/// decide, or its leave to show a model call's text live. The logbook
+/// accepts one of the first two as the one decision on that entry, and one
+/// of the last on a model call's allow.
 sealed class FlightDirectorDecisionEntry {
   const FlightDirectorDecisionEntry();
 
@@ -17,11 +18,18 @@ sealed class FlightDirectorDecisionEntry {
   /// [body] read back whole, as the flight director reads its own history:
   /// a decision of any kind, to any driver, or a refusal. Not for a driver,
   /// which reads with [FlightDirectorDecisionOnAction.readForDriver].
-  /// Throws a [FormatException] naming the part.
+  /// [modelDrivers] are the model drivers the deployment declares: a model
+  /// call allowed to any other name is refused. Throws a [FormatException]
+  /// naming the part.
   static FlightDirectorDecisionEntry readFromHistory(
-    Uint8List body, [
+    Uint8List body, {
+    required Iterable<ModelDriver> modelDrivers,
     String field = 'decided',
-  ]) => _readEntry(_decisionBody(body, field), field);
+  }) => _readEntry(
+    _decisionBody(body, field),
+    (name) => modelDrivers.where((d) => d.name == name).firstOrNull,
+    field,
+  );
 }
 
 /// The id the logbook names [stored] by: [ObjectId.of] its bytes, header and
@@ -37,8 +45,16 @@ DecisionBody _decisionBody(Uint8List body, String field) =>
 
 /// [parsed] read as [FlightDirectorDecisionEntry.toEntryBody] wrote it: the
 /// head only is_logbook_vocabulary reads, then one line of JSON. A
-/// refusal's line holds `undecided` alone, and only under a deny head.
-FlightDirectorDecisionEntry _readEntry(DecisionBody parsed, String field) {
+/// refusal's line holds `undecided` alone, and only under a deny head. A
+/// head marked as live text holds a [LiveTextPermission].
+FlightDirectorDecisionEntry _readEntry(
+  DecisionBody parsed,
+  _ModelDriverNamed modelDriverNamed,
+  String field,
+) {
+  if (parsed.head case final AllowHead head when head.liveText) {
+    return LiveTextPermission._fromParsed(parsed, head, field);
+  }
   final json = _oneJsonLine(parsed.rest, field);
   final entry = EntryId.parse(parsed.proposal.hex)!; // same digest
   if (!json.has('undecided')) {
@@ -46,6 +62,7 @@ FlightDirectorDecisionEntry _readEntry(DecisionBody parsed, String field) {
       json,
       parsed.head,
       entry,
+      modelDriverNamed,
       field,
     );
   }
@@ -325,8 +342,10 @@ final class FlightDirectorDecisionOnAction extends FlightDirectorDecisionEntry {
   ).encode();
 
   /// [body] read by [driver]: [ForThisDriver] with the allow when it is
-  /// addressed to [driver], and [NotForThisDriver] for a deny, a refusal or
-  /// an allow addressed to another driver, which the driver skips. Whether
+  /// addressed to [driver], and [NotForThisDriver] for a deny, a refusal, a
+  /// [LiveTextPermission], which its driver reads with
+  /// [LiveTextPermission.readForDriver], or an allow addressed to another
+  /// driver, which the driver skips. Whether
   /// a suit's driver may take an allow decided on a trajectory is checked
   /// by the logbook at the take, from is_logbook 0.17.2.
   ///
@@ -345,10 +364,17 @@ final class FlightDirectorDecisionOnAction extends FlightDirectorDecisionEntry {
         return const NotForThisDriver._();
       case AllowHead(driver: final addressedTo) when addressedTo != driver.name:
         return const NotForThisDriver._();
+      case AllowHead(liveText: true):
+        return const NotForThisDriver._();
       case AllowHead():
         break;
     }
-    return switch (_readEntry(parsed, field)) {
+    final entry = _readEntry(
+      parsed,
+      (name) => driver is ModelDriver && driver.name == name ? driver : null,
+      field,
+    );
+    return switch (entry) {
       FlightDirectorDecisionOnAction(decision: final Allow<Object> allow) &&
               final entry
           when allow.driver.name == driver.name =>
@@ -356,6 +382,7 @@ final class FlightDirectorDecisionOnAction extends FlightDirectorDecisionEntry {
       // The head named this driver, so an entry that is not its allow is
       // malformed: a refusal and a deny are refused under an allow head.
       FlightDirectorDecisionOnAction() ||
+      LiveTextPermission() ||
       FlightDirectorRefusalOfUndecidedEntry() => throw FormatException(
         '$field: not an allow to the driver its head names',
       ),
@@ -370,12 +397,14 @@ final class FlightDirectorDecisionOnAction extends FlightDirectorDecisionEntry {
     JsonObject json,
     DecisionHead head,
     EntryId proposed,
+    _ModelDriverNamed modelDriverNamed,
     String field,
   ) => _at(field, () {
     _exactly(field, json, const {'trajectory', 'place', 'decision'});
     final decision = _decisionFromJson(
       json.raw('decision'),
       head,
+      modelDriverNamed,
       '$field.decision',
     );
     return FlightDirectorDecisionOnAction._(
@@ -405,10 +434,14 @@ final class FlightDirectorDecisionOnAction extends FlightDirectorDecisionEntry {
           'through $driver',
     AllowedFetch(:final granted, :final driver) =>
       'allow fetch from ${granted.fetch.origin.value} through $driver',
-    AllowedModelCall(:final call, :final driver) =>
-      'allow model call ${call.request.hex} through $driver',
+    AllowedModelCall(:final call, :final driver, :final streams) =>
+      'allow model call ${call.request.hex} through $driver'
+          '${streams ? ', streaming its text' : ''}',
     AllowedPost(:final granted, :final driver) =>
-      'allow post as ${granted.asAccount.name} through $driver',
+      'allow ${switch (granted.content) {
+        PostContent() => 'post',
+        ApprovalCardContent() => 'approval card',
+      }} as ${granted.asAccount.name} through $driver',
     Deny(:final action, :final why) => 'deny ${_actionName(action)}: $why',
   };
 }
@@ -428,8 +461,8 @@ final class ForThisDriver extends ReadForDriver {
   final Allow<Object> allow;
 }
 
-/// A deny, a refusal, or an allow addressed to another driver: nothing for
-/// this driver.
+/// A deny, a refusal, a [LiveTextPermission], or an allow addressed to
+/// another driver: no action for this driver.
 final class NotForThisDriver extends ReadForDriver {
   const NotForThisDriver._();
 }
@@ -446,6 +479,8 @@ String _actionName(Action<Object> action) => switch (action) {
   FetchAction(:final fetch) => 'fetch from ${fetch.origin.value}',
   AskTheModelAction() => 'model call',
   PostAction() => 'post',
+  PostApprovalCardAction(:final deniedProposal) =>
+    'approval card for ${deniedProposal.hex}',
 };
 
 /// [decision] as its entry's JSON line holds it, beside the head that says
@@ -526,10 +561,11 @@ Object? _decisionToJson(Decision decision) {
         ...reliedOn(),
       },
     },
-    AllowedModelCall(:final call, :final granted) => {
+    AllowedModelCall(:final call, :final granted, :final streams) => {
       'model': {
         'request': call.request.hex,
         'granted': _callSettingsToJson(granted),
+        if (streams) 'streams': true,
         ...reliedOn(),
       },
     },

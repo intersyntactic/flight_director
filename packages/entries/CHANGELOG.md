@@ -1,3 +1,43 @@
+## 0.6.0
+
+- **Breaking:** on is_conversation_vocabulary ^0.17.0, is_flight_rules
+  ^0.34.0, is_action_vocabulary ^0.6.0, is_agent_loop_entries ^0.6.0,
+  is_logbook_vocabulary ^0.12.0, is_model_vocabulary ^0.11.1,
+  is_outcome_vocabulary ^0.6.0, is_web_request_vocabulary ^0.15.0,
+  is_program_request_vocabulary ^0.9.0 and is_file_request_vocabulary
+  ^0.10.0.
+- **Breaking:** the drivers come from is_driver_vocabulary, and the package
+  no longer depends on is_driver_unit_take_loop.
+- **Breaking:** `AllowedPost` holds a `GrantToPost`, and its `driver` is the
+  one the post's shape names: the web driver for web requests, xflow's for
+  bodies handed to a conversation. `AllowedPost.of` is null for any other
+  pairing, for a streamed piece, and for an approval card not allowed by a
+  row. Its `by` may be a person.
+- **Breaking:** `FlightDirectorDecisionEntry.readFromHistory` takes the
+  deployment's `modelDrivers`, and refuses a model call allowed to a driver
+  that isn't one of them. A driver reading with `readForDriver` passes
+  nothing new.
+- **Breaking:** `AllowedModelCall.of` takes `streams`: whether the call's
+  driver hands the reply's text on while the call runs. The entry has a
+  `streams` key only when it does.
+- **Breaking:** `LiveTextPermission`, a third `FlightDirectorDecisionEntry`,
+  lets one driver show a streaming call's text until the call ends. It is
+  attached to the call's allow, its head is marked as live text, and it holds
+  one signed-off shape, the endpoint, the account and the row, never any text.
+  Its driver reads it with `LiveTextPermission.readForDriver`;
+  `FlightDirectorDecisionOnAction.readForDriver` answers `NotForThisDriver`
+  for one.
+- `DrawingRequest` asks a platform's connector to draw a post or an approval
+  card before anything is decided. Each platform has its own kinds,
+  `drawing-request.<platform>` and `answer-to-drawing-request.<platform>`;
+  the answer is conversation's `AnswerToDrawingRequest`, extending the
+  request. A card's secrets are never in it.
+- `ApprovalCardClosed` records how an approval card ended: approved or
+  refused by a person the row names, or timed out. Its id is the approval an
+  `AllowedByPerson` names. A press that doesn't count has no entry.
+- An allowed approval card is an `AllowedPost`. Its entry holds the card's
+  two secrets, which its driver needs; `describe` never prints them.
+
 ## 0.5.0
 
 - **Breaking:** on is_flight_rules ^0.33.0, is_web_request_vocabulary

@@ -15,9 +15,16 @@
 ///   FLIGHT_DIRECTOR_LOGBOOK_SOCKET      the writer service's Unix socket
 ///   FLIGHT_DIRECTOR_LOGBOOK_READ_SOCKET the writer service's read/subscribe
 ///                               socket
-///   FLIGHT_DIRECTOR_MODEL_DRIVER_USERS a JSON object's path, account name ->
+///   FLIGHT_DIRECTOR_MODEL_DRIVER_BY_ACCOUNT_FILE a JSON object's path, account name ->
 ///     the OS user that account's model driver runs as: each account's
-///     model driver identity (`GrantsReaches.modelDriverOf`).
+///     model driver identity (`modelDriversNamedByAccount`).
+///   FLIGHT_DIRECTOR_DRAWS_POSTS_FOR     the platforms whose connector draws
+///                               posts here, by name, separated by spaces
+///                               (`xflow slack`). A post to any other is
+///                               denied; unset means every post is. The
+///                               logbook must let this user write each
+///                               one's drawing requests and read its
+///                               answers.
 ///   FLIGHT_DIRECTOR_PROPOSALS_ENABLED   `1` or `true` once it is confirmed that
 ///                               the logbook enforces that a trajectory's
 ///                               chain takes entries only from its own loop
@@ -29,12 +36,13 @@ library;
 import 'dart:io';
 
 import 'package:is_account_vocabulary/is_account_vocabulary.dart' show Account;
+import 'package:is_conversation_vocabulary/is_conversation_vocabulary.dart'
+    show PlatformName;
 import 'package:is_flight_director_service/is_flight_director_service.dart';
 import 'package:is_trajectory_os_user_vocabulary/is_trajectory_os_user_vocabulary.dart';
-import 'package:is_driver_unit_take_loop/is_driver_unit_take_loop.dart'
+import 'package:is_driver_vocabulary/is_driver_vocabulary.dart'
     show ModelDriver;
 import 'package:is_logbook_client/is_logbook_client.dart' show LogbookReader;
-import 'package:is_teams_posting/is_teams_posting.dart' show TeamsPostRequests;
 
 Future<void> main() async {
   final agency = switch (Platform.environment['AGENCY']) {
@@ -53,43 +61,53 @@ Future<void> main() async {
   final logbookSocket = Platform.environment['FLIGHT_DIRECTOR_LOGBOOK_SOCKET'];
   final logbookReadSocket =
       Platform.environment['FLIGHT_DIRECTOR_LOGBOOK_READ_SOCKET'];
-  final modelDriverUsers =
-      Platform.environment['FLIGHT_DIRECTOR_MODEL_DRIVER_USERS'];
+  final modelDriverByAccountFile =
+      Platform.environment['FLIGHT_DIRECTOR_MODEL_DRIVER_BY_ACCOUNT_FILE'];
   if (logbookSocket == null ||
       logbookReadSocket == null ||
-      modelDriverUsers == null) {
+      modelDriverByAccountFile == null) {
     stderr.writeln(
       'flight director: set FLIGHT_DIRECTOR_LOGBOOK_SOCKET, '
-      'FLIGHT_DIRECTOR_LOGBOOK_READ_SOCKET and FLIGHT_DIRECTOR_MODEL_DRIVER_USERS',
+      'FLIGHT_DIRECTOR_LOGBOOK_READ_SOCKET and FLIGHT_DIRECTOR_MODEL_DRIVER_BY_ACCOUNT_FILE',
     );
     exitCode = 64;
     return;
   }
-  final Map<Account, ModelDriver> modelDriversByName;
+  final Map<Account, ModelDriver> modelDriversByAccount;
   try {
-    modelDriversByName = modelDriversNamedByAccount(
-      File(modelDriverUsers).readAsStringSync(),
+    modelDriversByAccount = modelDriversNamedByAccount(
+      File(modelDriverByAccountFile).readAsStringSync(),
     );
   } on FormatException catch (e) {
     stderr.writeln(
-      'flight director: FLIGHT_DIRECTOR_MODEL_DRIVER_USERS: ${e.message}',
+      'flight director: FLIGHT_DIRECTOR_MODEL_DRIVER_BY_ACCOUNT_FILE: ${e.message}',
     );
     exitCode = 64;
     return;
   } on FileSystemException catch (e) {
     stderr.writeln(
-      'flight director: FLIGHT_DIRECTOR_MODEL_DRIVER_USERS: cannot read '
-      '$modelDriverUsers: ${e.message}',
+      'flight director: FLIGHT_DIRECTOR_MODEL_DRIVER_BY_ACCOUNT_FILE: cannot read '
+      '$modelDriverByAccountFile: ${e.message}',
+    );
+    exitCode = 64;
+    return;
+  }
+
+  final Set<PlatformName> drawsPostsFor;
+  try {
+    drawsPostsFor = platformsNamed(
+      Platform.environment['FLIGHT_DIRECTOR_DRAWS_POSTS_FOR'] ?? '',
+    );
+  } on FormatException catch (e) {
+    stderr.writeln(
+      'flight director: FLIGHT_DIRECTOR_DRAWS_POSTS_FOR: ${e.message}',
     );
     exitCode = 64;
     return;
   }
 
   final entryIndex = EntryIndex();
-  final grants = GrantsReaches(
-    agency: agency,
-    modelDriversByAccount: modelDriversByName,
-  );
+  final grants = GrantsReaches(agency: agency);
   // One SIGTERM watch for both: the service stops taking new entries, and a
   // write the logbook isn't answering stops retrying. `first` ends the
   // watch, so a second SIGTERM ends the process at once.
@@ -117,7 +135,7 @@ Future<void> main() async {
       drainOn: stopRequested.asStream(),
       subscribe: () =>
           LogbookReader(logbookReadSocket)
-              .subscribe(kinds: kindsTheFlightDirectorReads),
+              .subscribe(kinds: kindsReadWhenDrawingFor(drawsPostsFor)),
       writer: writer,
       proposalsEnabled: proposalsEnabled,
       entryIndex: entryIndex,
@@ -125,13 +143,12 @@ Future<void> main() async {
       writeLogbookEntry: writer.writeLogbookEntry,
       writeOutcomeExtending: writer.writeOutcomeExtending,
       say: stderr.writeln,
-      onTrajectoryStarted: (trajectory, at, makeup, admission, postEndpoint) =>
+      onTrajectoryStarted: (trajectory, at, makeup, admission) =>
           grants.noteTrajectoryStart(
             trajectory,
             at: at,
             makeup: makeup,
             admission: admission,
-            postEndpoint: postEndpoint,
           ),
       onProgramDriverServing: grants.noteProgramDriverServing,
       onProgramDriverStopped: grants.noteProgramDriverStopped,
@@ -141,7 +158,7 @@ Future<void> main() async {
       writeAllowedCallSettingsChoice: writer.writeAllowedCallSettingsChoice,
       writeRefusedCallSettingsChoice: writer.writeRefusedCallSettingsChoice,
       agency: agency,
-      modelDriverOf: grants.modelDriverOf,
+      modelDriversByAccount: modelDriversByAccount,
       onRead: grants.onRead,
       onWrite: grants.onWrite,
       onRun: grants.onRun,
@@ -149,11 +166,9 @@ Future<void> main() async {
       onFetch: grants.onFetch,
       onModelCall: grants.onModelCall,
       onPost: grants.onPost,
-      webAddressPosts: const TeamsPostRequests(),
-      // No writer wired for pinned-body posts yet: when one is, build its
-      // collection as `PinnedBodyPostWriters.of(writers) ?? (throw
-      // StateError('two post writers claim one address'))`, since a
-      // collision must stop the service, not turn pinned posts off.
+      writeDrawingRequest: writer.writeDrawingRequest,
+      writeLiveTextPermission: writer.writeLiveTextPermission,
+      drawsPostsFor: drawsPostsFor,
     );
   } on StoppedBeforeTheLogbookAnswered {
     stderr.writeln(

@@ -5,7 +5,7 @@ import 'package:is_action_vocabulary/is_action_vocabulary.dart';
 import 'package:is_agent_loop_entries/is_agent_loop_entries.dart';
 import 'package:is_content_id/is_content_id.dart' show ObjectId;
 import 'package:is_conversation_vocabulary/is_conversation_vocabulary.dart';
-import 'package:is_driver_unit_take_loop/is_driver_unit_take_loop.dart'
+import 'package:is_driver_vocabulary/is_driver_vocabulary.dart'
     show FileDriver, ModelDriver, ProgramDriver;
 import 'package:is_flight_director_entries/is_flight_director_entries.dart';
 import 'package:is_flight_rules/is_flight_rules.dart';
@@ -28,54 +28,14 @@ import 'package:is_web_request_vocabulary/is_web_request_vocabulary.dart';
 
 /// What the flight director holds about a trajectory, read from its chain,
 /// to decide a proposal on it: its `id`; the `suit` assigned once to the
-/// programs started for it, which picks its file and program drivers; and where its posts go, the
-/// endpoint the docking station admitted with the writer for that
-/// endpoint's kind, null when it has none. Each is fixed for the
-/// trajectory's life.
+/// programs started for it, which picks its file and program drivers; and
+/// `at`, where its conversation is and where its posts go, null when it has
+/// no conversation. Each is fixed for the trajectory's life.
 typedef TrajectoryOnRecord = ({
   TrajectoryId id,
   Suit suit,
-  PostEndpointWithWriter? post,
+  TrajectoryAddress? at,
 });
-
-/// A trajectory's post endpoint with the writer for its kind, so an
-/// endpoint is never paired with another kind's writer.
-sealed class PostEndpointWithWriter {
-  const PostEndpointWithWriter();
-
-  /// The endpoint the docking station recorded.
-  PostEndpoint get to;
-}
-
-/// An endpoint under a web address, such as Teams', and its writer.
-final class UnderWebAddressWithWriter extends PostEndpointWithWriter {
-  const UnderWebAddressWithWriter(this.to, this.writer);
-
-  @override
-  final PostsUnderWebAddress to;
-
-  final WritesPostRequests<PostsUnderWebAddress> writer;
-}
-
-/// An endpoint that pins its conversation in the body, such as Slack's,
-/// and the writer the flight director picked for its address.
-final class PinnedBodyWithWriter extends PostEndpointWithWriter {
-  const PinnedBodyWithWriter(this.to, this.writer);
-
-  @override
-  final PostsWithPinnedBodyFields to;
-
-  final WritesPinnedBodyPostRequests writer;
-}
-
-/// An endpoint a driver sends to, such as a WhatsApp linked device. No
-/// driver sends one yet, so a post to it is denied.
-final class ThroughDriverEndpoint extends PostEndpointWithWriter {
-  const ThroughDriverEndpoint(this.to);
-
-  @override
-  final PostsThroughDriverToAddress to;
-}
 
 /// What reading a stored request as a proposal came to.
 sealed class ReadToDecide {
@@ -183,11 +143,11 @@ final class ProposalToDecide implements ReadToDecide {
   /// person, and otherwise [WaitsOn] for one still in flight. A model
   /// call's driver is [modelDriverOf] its settings' account, deployment
   /// data; one no model driver serves is denied with [GrantDoesNotFit],
-  /// since the rules allowed what can't be sent. A post is drawn here, by
-  /// the record's writer from this proposal's content, to the record's
-  /// endpoint: a trajectory with no endpoint is refused, and one whose
-  /// endpoint a driver sends to gets [NoDriverForPostEndpoint], since no
-  /// driver sends it yet.
+  /// since the rules allowed what can't be sent. A post's drawing is checked
+  /// here against this proposal's content and the record's endpoint, by
+  /// [GrantToPost.of]: one that doesn't fit is denied with
+  /// [DrawingDoesNotFitShape], and a trajectory with no endpoint is refused.
+  /// An approval card is always refused: none can be posted yet.
   ///
   /// [agency] is the flight director's own: a file or program allow goes to
   /// the driver user of the record's suit, and root's driver users are
@@ -404,7 +364,12 @@ final class ProposalToDecide implements ReadToDecide {
         action,
       )) {
         Refuse(:final reason, :final reliedOn) => deny(reason, reliedOn),
-        GrantModelCall(:final settings, :final entries, :final reliedOn) =>
+        GrantModelCall(
+          :final settings,
+          :final entries,
+          :final liveText,
+          :final reliedOn,
+        ) =>
           entries.trajectory != trajectory.id
               ? deny(ModelRequestEntryMissing(call.request), reliedOn)
               : switch (ModelRequestAsRead.of(call, entries.stored)) {
@@ -416,6 +381,7 @@ final class ProposalToDecide implements ReadToDecide {
                       request,
                       settings,
                       driver: driver,
+                      streams: liveText != null,
                       validUntil: validUntil,
                       reliedOn: reliedOn,
                     ),
@@ -426,30 +392,46 @@ final class ProposalToDecide implements ReadToDecide {
                   },
                 },
       },
-      PostAction(:final content) => switch (trajectory.post) {
+      PostAction(:final content) => switch (trajectory.at?.postEndpoint) {
         null => deny(const RefusedByRules('no post endpoint'), const []),
-        (UnderWebAddressWithWriter() ||
-                PinnedBodyWithWriter() ||
-                ThroughDriverEndpoint()) &&
-            final post =>
-          switch (onPost(action)) {
-            Refuse(:final reason, :final reliedOn) => deny(reason, reliedOn),
-            GrantPost(:final account, :final by, :final reliedOn) =>
-              switch (_drawPost(post, trajectory.id, content, account)) {
-                final granted? => AllowedPost.of(
-                  granted,
-                  by: by,
-                  validUntil: validUntil,
-                  reliedOn: reliedOn,
-                ),
-                null => deny(switch (post) {
-                  ThroughDriverEndpoint() => const NoDriverForPostEndpoint(),
-                  UnderWebAddressWithWriter() ||
-                  PinnedBodyWithWriter() => const PostDoesNotFitEndpoint(),
-                }, reliedOn),
-              },
-          },
+        final to => switch (onPost(action)) {
+          Refuse(:final reason, :final reliedOn) => deny(reason, reliedOn),
+          GrantPost(
+            :final shape,
+            :final account,
+            :final drawn,
+            :final by,
+            :final reliedOn,
+          ) =>
+            switch (GrantToPost.of(
+              shape: shape,
+              to: to,
+              asAccount: account,
+              trajectory: trajectory.id,
+              content: content,
+              drawn: drawn,
+            )) {
+              null => deny(const DrawingDoesNotFitShape(), reliedOn),
+              final granted =>
+                AllowedPost.of(
+                      granted,
+                      by: by,
+                      validUntil: validUntil,
+                      reliedOn: reliedOn,
+                    ) ??
+                    deny(
+                      const RefusedByRules(
+                        'no driver sends a post the way its shape says',
+                      ),
+                      reliedOn,
+                    ),
+            },
+        },
       },
+      PostApprovalCardAction() => deny(
+        const RefusedByRules('no approval card can be posted yet'),
+        const [],
+      ),
     };
     return FlightDirectorDecisionOnAction.answering(
       _stored,
@@ -459,40 +441,6 @@ final class ProposalToDecide implements ReadToDecide {
     );
   }
 }
-
-/// [content] drawn by [post]'s writer, granted to go to its endpoint as
-/// [account]; null when the writer throws, the endpoint's `of` refuses what
-/// was drawn, or a driver sends to it, which none does yet.
-GrantToPostAsWebRequests? _drawPost(
-  PostEndpointWithWriter post,
-  TrajectoryId trajectory,
-  PostContent content,
-  Account account,
-) => switch (post) {
-  UnderWebAddressWithWriter(:final to, :final writer) => switch (_drawnOrNull(
-    () => (writer.draw(to, trajectory, content), writer.readingRule),
-  )) {
-    (final drawn, final rule)? => GrantToPostUnderWebAddress.of(
-      to,
-      asAccount: account,
-      drawn: drawn,
-      readingRule: rule,
-    ),
-    null => null,
-  },
-  PinnedBodyWithWriter(:final to, :final writer) => switch (_drawnOrNull(
-    () => (writer.draw(to, trajectory, content), writer.readingRule),
-  )) {
-    (final pieces, final rule)? => GrantToPostWithPinnedBody.of(
-      to,
-      asAccount: account,
-      pieces: pieces,
-      readingRule: rule,
-    ),
-    null => null,
-  },
-  ThroughDriverEndpoint() => null,
-};
 
 /// The file and program drivers of [suit] for a flight director of
 /// [agency]; null for a numbered suit of another agency.
@@ -510,19 +458,6 @@ GrantToPostAsWebRequests? _drawPost(
     program: ProgramDriver(ProgramDriverUser.ofRoot(agency)),
   ),
 };
-
-/// What a module's post writer [draw]s, or null when it throws anything,
-/// so the proposal is recorded as denied instead of the exception leaving
-/// `decided` before any decision is recorded, to throw again on every
-/// restart. Errors are caught too: a writer's bug, such as a [RangeError]
-/// while cutting text to a service's limit, is the likeliest throw.
-T? _drawnOrNull<T extends Object>(T Function() draw) {
-  try {
-    return draw();
-  } on Object {
-    return null;
-  }
-}
 
 /// [ruled], or, when it allows a change [blocked] names, a [Deny]: a
 /// partial run first, since it needs a person, then an allow in flight.
@@ -652,16 +587,22 @@ sealed class PostRuling {
   List<EntryId> get reliedOn;
 }
 
-/// A post allowed by the row [by], to go as [account], the account that row
-/// lets a post to the trajectory's endpoint go as.
+/// A post allowed by the row [by], to go in [shape] as [account], the ones
+/// that row gives a post to the trajectory's endpoint, as [drawn]: the
+/// connector's answer to the flight director's request for this proposal's
+/// drawing, which deciding checks before it allows the post.
 final class GrantPost implements PostRuling {
   const GrantPost({
+    required this.shape,
     required this.account,
+    required this.drawn,
     required this.by,
     this.reliedOn = const [],
   });
 
+  final PostShape shape;
   final Account account;
+  final DrawnPost drawn;
   final AllowedByRow by;
 
   @override
@@ -800,6 +741,7 @@ final class GrantModelCall implements ModelCallRuling {
   const GrantModelCall(
     this.settings, {
     required this.entries,
+    this.liveText,
     this.reliedOn = const [],
   });
 
@@ -808,6 +750,11 @@ final class GrantModelCall implements ModelCallRuling {
   /// The request entry and its pieces, with the trajectory whose chain
   /// they were read from.
   final EntriesReadFromTrajectory entries;
+
+  /// Where the reply's text may be shown while the call runs; null when it
+  /// may not. The allow says only that the call streams: the flight director
+  /// writes where in the call's [LiveTextPermission].
+  final LiveTextGrant? liveText;
 
   @override
   final List<EntryId> reliedOn;

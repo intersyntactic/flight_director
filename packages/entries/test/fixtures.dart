@@ -1,17 +1,15 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:checked_json/checked_json.dart';
 import 'package:is_action_vocabulary/is_action_vocabulary.dart'
     show ModelRequestEntryId;
 import 'package:is_agent_loop_entries/is_agent_loop_entries.dart'
     show ModelRequestFromPieces, ModelRequestPiece, TextFromPieces;
 import 'package:is_content_id/is_content_id.dart' show ObjectId;
-import 'package:is_conversation_vocabulary/is_conversation_vocabulary.dart'
-    show
-        AddressInExternalSystem,
-        GrantToPostThroughDriver,
-        PostsThroughDriverToAddress,
-        PostText;
+import 'package:is_conversation_vocabulary/is_conversation_vocabulary.dart';
+import 'package:is_flight_director_entries/is_flight_director_entries.dart'
+    show LiveTextGrant;
 import 'package:is_flight_rules/is_flight_rules.dart' show AllowedByRow;
 import 'package:is_logbook_vocabulary/is_logbook_vocabulary.dart';
 import 'package:is_model_vocabulary/is_model_vocabulary.dart'
@@ -116,16 +114,6 @@ final sonnet = ModelAndAccount(
   account: Account.parse('nick-claude-team')!,
   model: ModelName.parse('claude-sonnet-5-5')!,
 );
-final ownWhatsApp = PostsThroughDriverToAddress(
-  AddressInExternalSystem.parse('whatsapp:61400000000@s.whatsapp.net')!,
-);
-
-/// A post to [ownWhatsApp] as [hart], drawn as one piece.
-final postToWhatsApp = GrantToPostThroughDriver.of(
-  ownWhatsApp,
-  asAccount: hart,
-  pieces: [PostText.parse('done')!],
-)!;
 final teams = Origin.parse('https://smba.trafficmanager.net')!;
 final conversation = WebPath.parse('/v3/conversations/c/activities')!;
 
@@ -181,3 +169,163 @@ ProposedRequest teamsPost(String text) => ProposedRequest.change(
   account: hart,
   body: TextRequestBody.of(teamsMessageOf(text), ContentType.json)!,
 );
+
+final conversationPin = PinName.parse('conversation')!;
+
+/// Where [trajectory]'s posts go in these tests.
+final postEndpoint = PostEndpoint.of(PlatformName.parse('teams')!, {
+  conversationPin: 'c',
+})!;
+
+/// A post shape whose driver is [driver], sent as web requests to Teams, or
+/// handed to the pinned conversation when [toConversation]. Its one body
+/// holds each of [body]'s nodes.
+PostShape shapeFor(
+  String driver, {
+  bool toConversation = false,
+  required Map<String, Object?> body,
+}) => PostShape.fromJson(
+  JsonValue.parse({
+    'platform': 'teams',
+    'driver': driver,
+    if (toConversation)
+      'toConversation': {'pinned': 'conversation'}
+    else
+      'webRequests': {
+        'address': {
+          'base': {'literal': 'https://smba.trafficmanager.net/v3/'},
+          'segments': [
+            {'literal': 'conversations'},
+            {'pinned': 'conversation'},
+            {'literal': 'activities'},
+          ],
+        },
+        'response': jsonDecode(jsonEncode(teamsReadingRule.toJson())),
+      },
+    'escapeTables': {'plain': <String, Object?>{}},
+    'templates': {
+      'body': {'object': body},
+    },
+    'body': 'body',
+    'maxRequestsPerPost': 1,
+  }),
+);
+
+/// A text slot cut from [source].
+Map<String, Object?> textFrom(String source) => {
+  'text': {
+    'escape': 'plain',
+    'maxLength': 200,
+    'nonEmpty': true,
+    'source': source,
+  },
+};
+
+/// The post `done` under a shape carried by [driver].
+GrantToPost postBy(String driver, {bool toConversation = false}) => _granted(
+  shapeFor(
+    driver,
+    toConversation: toConversation,
+    body: {'text': textFrom('post')},
+  ),
+  PostContent(text: PostText.parse('done')!),
+  {'text': 'done'},
+);
+
+/// A piece of a model call's text, at its place in the stream.
+GrantToPost streamedPiece() {
+  final position = StreamPosition.of(fixtureEntryId('a model call'), 0)!;
+  return _granted(
+    shapeFor(
+      'web-driver',
+      body: {
+        'text': textFrom('post'),
+        'at': {'streamPosition': <String, Object?>{}},
+      },
+    ),
+    PostContent(text: PostText.parse('done')!),
+    {'text': 'done', 'at': jsonDecode(jsonEncode(position.toJson()))},
+    streamPosition: position,
+  );
+}
+
+/// The two secrets [approvalCard] carries, one for each button.
+final cardSecrets = ApprovalCardSecrets.of(
+  approve: ApprovalCardSecret.ofBytes(List.filled(32, 1))!,
+  refuse: ApprovalCardSecret.ofBytes(List.filled(32, 2))!,
+)!;
+
+/// What lets a model call's text be shown live through [driver] to [to],
+/// each message holding [body]; null when it can't.
+LiveTextGrant? liveTextThrough(
+  String driver, {
+  bool toConversation = false,
+  PostEndpoint? to,
+  Map<String, Object?>? body,
+}) => LiveTextGrant.of(
+  shape: shapeFor(
+    driver,
+    toConversation: toConversation,
+    body: body ?? {'text': liveTextSlot()},
+  ),
+  to: to ?? postEndpoint,
+  asAccount: hart,
+  by: byRow,
+);
+
+/// A slot for the whole reply so far, which may be empty unless [nonEmpty].
+Map<String, Object?> liveTextSlot({bool nonEmpty = false}) => {
+  'text': {
+    'escape': 'plain',
+    'maxLength': 200,
+    'nonEmpty': nonEmpty,
+    'source': 'post',
+  },
+};
+
+/// An approval card asking about `opens an issue`.
+GrantToPost approvalCard() => _granted(
+  shapeFor(
+    'web-driver',
+    body: {
+      for (final source in const ['why', 'whatItDoes', 'change'])
+        source: textFrom(source),
+      for (final button in const ['approve', 'refuse'])
+        button: {'cardSecret': button},
+    },
+  ),
+  ApprovalCardContent.showing(
+    why: PostText.parse('the customer asked')!,
+    whatItDoes: PostText.parse('opens an issue')!,
+    change: PostText.parse('POST /issues')!,
+  ),
+  {
+    'why': 'the customer asked',
+    'whatItDoes': 'opens an issue',
+    'change': 'POST /issues',
+    for (final button in const ['approve', 'refuse'])
+      button: {'cardSecret': button},
+  },
+  secrets: cardSecrets,
+);
+
+GrantToPost _granted(
+  PostShape shape,
+  ApprovedText content,
+  Map<String, Object?> body, {
+  StreamPosition? streamPosition,
+  ApprovalCardSecrets? secrets,
+}) => GrantToPost.of(
+  shape: shape,
+  to: postEndpoint,
+  asAccount: hart,
+  trajectory: idOf('started root'),
+  content: content,
+  drawn: DrawnPost.of(
+    trajectory: idOf('started root'),
+    drawingRequest: fixtureEntryId('the drawing request'),
+    bodies: [JsonObject.of(body)],
+  )!,
+  streamPosition: streamPosition,
+  cardSecrets: secrets,
+)!;

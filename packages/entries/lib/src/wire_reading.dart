@@ -6,21 +6,25 @@ part of 'entries.dart';
 /// keys required and no others, rebuilt through the same validators it was
 /// decided with, and addressed to the head's driver only when that driver
 /// is of the case's kind.
-Decision _decisionFromJson(Object? raw, DecisionHead head, String field) =>
-    switch (head) {
-      DenyHead() => _at(field, () {
-        final json = _object(field, raw);
-        const keys = {'action', 'why', 'reliedOn'};
-        _exactly(field, json, keys);
-        _noNulls(field, json, keys);
-        return Deny._(
-          _actionFromJson(json.object('action'), '$field.action'),
-          DenialReason.fromJson(json.raw('why'), '$field.why'),
-          _reliedOnFromJson(json, field),
-        );
-      }),
-      final AllowHead head => _allowFromJson(raw, head, field),
-    };
+Decision _decisionFromJson(
+  Object? raw,
+  DecisionHead head,
+  _ModelDriverNamed modelDriverNamed,
+  String field,
+) => switch (head) {
+  DenyHead() => _at(field, () {
+    final json = _object(field, raw);
+    const keys = {'action', 'why', 'reliedOn'};
+    _exactly(field, json, keys);
+    _noNulls(field, json, keys);
+    return Deny._(
+      _actionFromJson(json.object('action'), '$field.action'),
+      DenialReason.fromJson(json.raw('why'), '$field.why'),
+      _reliedOnFromJson(json, field),
+    );
+  }),
+  final AllowHead head => _allowFromJson(raw, head, modelDriverNamed, field),
+};
 
 /// [json] read back as the action `Action.toJson` wrote, refusing any key
 /// an action does not have, since `Action.read` passes over them. The one
@@ -34,7 +38,15 @@ Action<Object> _actionFromJson(JsonObject json, String field) {
 }
 
 /// [raw] as the allow [_decisionToJson] wrote under [head].
-Allow<Object> _allowFromJson(Object? raw, AllowHead head, String field) {
+///
+/// A model call's driver is the one [modelDriverNamed] knows by that name,
+/// never whatever name the head holds.
+Allow<Object> _allowFromJson(
+  Object? raw,
+  AllowHead head,
+  _ModelDriverNamed modelDriverNamed,
+  String field,
+) {
   final (kind, value) = _soleCase(raw, field, _AllowCase.values);
   final at = '$field.${kind.name}';
   return _at(at, () {
@@ -244,7 +256,13 @@ Allow<Object> _allowFromJson(Object? raw, AllowHead head, String field) {
           reliedOn: reliedOn,
         );
       case _AllowCase.model:
-        exactly(const {'request', 'granted', 'reliedOn'});
+        final streams = json.has('streams');
+        exactly({'request', 'granted', if (streams) 'streams', 'reliedOn'});
+        if (streams && !json.boolean('streams')) {
+          throw FormatException(
+            '$at.streams: not true, the only value it is written as',
+          );
+        }
         final request = _entryId(json, 'request', at);
         final reads = [
           for (final id in head.reads) EntryId.parse(id.hex)!, // same digest
@@ -260,29 +278,30 @@ Allow<Object> _allowFromJson(Object? raw, AllowHead head, String field) {
             reads.skip(1),
           ),
           _callSettingsFromJson(json.raw('granted'), '$at.granted'),
-          driver: driverOf(ModelDriver.named(head.driver)),
+          driver: driverOf(modelDriverNamed(head.driver)),
+          streams: streams,
           validUntil: validUntil,
           reliedOn: reliedOn,
         );
       case _AllowCase.post:
         exactly(const {'granted', 'by', 'reliedOn'});
-        driverOf(WebDriver.named(head.driver));
-        return AllowedPost._(
-          GrantToPostAsWebRequests.fromJson(json.value('granted')),
-          by: switch (AllowedBy.fromJson(json.raw('by'), '$at.by')) {
-            final AllowedByRow row => row,
-            AllowedByStartingModel() ||
-            AllowedByMakeup() ||
-            AllowedByPerson() => throw FormatException(
-              '$at.by: a post is allowed by a row',
-            ),
-          },
+        final post = AllowedPost.of(
+          GrantToPost.fromJson(json.value('granted')),
+          by: _rowOrPersonRequired(json.raw('by'), '$at.by'),
           validUntil: validUntil,
           reliedOn: reliedOn,
         );
+        if (post == null) {
+          throw FormatException('$at: not a post any driver may be granted');
+        }
+        driverOf(post.driver.name == head.driver ? post.driver : null);
+        return post;
     }
   });
 }
+
+/// The model driver known by a name, or null when none is.
+typedef _ModelDriverNamed = ModelDriver? Function(DriverName name);
 
 /// The cases [_allowFromJson] reads, each an object.
 enum _AllowCase implements _WireCase {

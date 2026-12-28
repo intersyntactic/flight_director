@@ -7,8 +7,7 @@ import 'package:is_action_vocabulary/is_action_vocabulary.dart';
 import 'package:is_agent_loop_entries/is_agent_loop_entries.dart';
 import 'package:is_content_id/is_content_id.dart';
 import 'package:is_conversation_vocabulary/is_conversation_vocabulary.dart';
-import 'package:is_driver_unit_take_loop/is_driver_unit_take_loop.dart'
-    show Driver, FileDriver, ModelDriver, ProgramDriver, WebDriver;
+import 'package:is_driver_vocabulary/is_driver_vocabulary.dart';
 import 'package:is_file_request_vocabulary/is_file_request_vocabulary.dart';
 import 'package:is_flight_director_deciding/is_flight_director_deciding.dart';
 import 'package:is_flight_director_entries/is_flight_director_entries.dart';
@@ -27,7 +26,6 @@ import 'package:is_trajectory_os_user_vocabulary/is_trajectory_os_user_vocabular
     show Agency, FileDriverUser, NumberedSuit, OneUser, ProgramDriverUser, Suit;
 import 'package:is_program_request_vocabulary/is_program_request_vocabulary.dart';
 import 'package:is_relative_path_vocabulary/is_relative_path_vocabulary.dart';
-import 'package:is_node_vocabulary/is_node_vocabulary.dart';
 import 'package:is_node_vocabulary/testing.dart';
 import 'package:is_web_address_vocabulary/is_web_address_vocabulary.dart';
 import 'package:is_web_request_vocabulary/is_web_request_vocabulary.dart';
@@ -107,77 +105,21 @@ List<ModelRequestNotAsNamed> modelRequestRefusals() {
 
 final content = PostContent(text: PostText.parse('done')!);
 
-final teamsEndpoint = PostsUnderWebAddress(
-  AddressPrefix.of(teams, PathPrefix.parse('/v3/conversations/c/')!),
-);
-final slackEndpoint = PostsWithPinnedBodyFields.at(
-  origin: Origin.parse('https://slack.com')!,
-  path: WebPath.parse('/api/chat.postMessage')!,
-  pinned: PinnedBodyFields.pinning({
-    BodyFieldName.parse('channel')!: 'C123',
-  }, textField: BodyFieldName.parse('text')!)!,
-)!;
-
-/// Draws one Teams message of the post's text.
-final class _TeamsWriter implements WritesPostRequests<PostsUnderWebAddress> {
-  @override
-  List<ProposedRequest> draw(
-    PostsUnderWebAddress to,
-    TrajectoryId trajectory,
-    PostContent content,
-  ) => [
-    ProposedRequest.change(
-      teams,
-      method: ChangingMethod.post,
-      path: conversation,
-      body: TextRequestBody.of(
-        teamsMessageOf(content.text.value),
-        ContentType.json,
-      )!,
-      keep: BodyToKeep.text,
-    ),
-  ];
-
-  @override
-  CreationReadingRule get readingRule => teamsReadingRule;
-}
-
-/// Draws the post's text as one Slack message.
-final class _SlackWriter implements WritesPinnedBodyPostRequests {
-  @override
-  Set<({Origin origin, WebPath path})> get addresses => {
-    (origin: slackEndpoint.origin, path: slackEndpoint.path),
-  };
-
-  @override
-  List<PostText> draw(
-    PostsWithPinnedBodyFields to,
-    TrajectoryId trajectory,
-    PostContent content,
-  ) => [content.text];
-
-  @override
-  CreationReadingRule get readingRule => slackReadingRule;
-}
-
-final toTeams = UnderWebAddressWithWriter(teamsEndpoint, _TeamsWriter());
-final toSlack = PinnedBodyWithWriter(slackEndpoint, _SlackWriter());
-
 /// [action] as the logbook stores the proposal.
 Uint8List stored(Action<Object> action) => utf8.encode(
   '${ActionProposedByAgentLoop.kind}\n-\n${action.proposal(at: place)}',
 );
 
-/// [action] read as a proposal on this test's trajectory, posting to
-/// [post].
+/// [action] read as a proposal on this test's trajectory, which is at
+/// [at].
 ProposalToDecide proposalOf(
   Action<Object> action, {
-  PostEndpointWithWriter? post,
+  TrajectoryAddress? at,
   Suit? on,
 }) => switch (ProposalToDecide.read(stored(action), (
   id: trajectoryId,
   suit: on ?? suit,
-  post: post,
+  at: at,
 ))) {
   final ProposalToDecide proposal => proposal,
   NotAProposalToDecide(:final why) => fail('not a proposal: $why'),
@@ -185,8 +127,11 @@ ProposalToDecide proposalOf(
 
 /// The model driver for the one account this test deploys one for.
 ModelDriver? modelDrivers(Account account) => account.name == 'nick-claude-team'
-    ? ModelDriver.named(claudeCodeDriver)
+    ? ModelDriver.declared(claudeCodeDriver)
     : null;
+
+/// Every model driver this test deploys.
+final declaredModelDrivers = [ModelDriver.declared(claudeCodeDriver)!];
 
 /// [proposal] decided with every callback granting, unless given.
 FlightDirectorDecisionOnAction decide(
@@ -197,6 +142,7 @@ FlightDirectorDecisionOnAction decide(
   WebRequestsRuling? web,
   FetchRuling? fetch,
   ModelCallRuling? model,
+  PostRuling? post,
   ModelDriver? Function(Account account)? modelDriverOf,
   Agency? deciderAgency,
 }) => proposal.decided(
@@ -226,10 +172,10 @@ FlightDirectorDecisionOnAction decide(
       ),
   onFetch: (_) =>
       fetch ??
-      const GrantFetch(
-        rule: FollowsNoRedirect(),
-        keeps: KeepsWholeBody(),
-        by: AllowedByPerson(),
+      GrantFetch(
+        rule: const FollowsNoRedirect(),
+        keeps: const KeepsWholeBody(),
+        by: byPerson,
       ),
   onModelCall: (_) =>
       model ??
@@ -237,8 +183,12 @@ FlightDirectorDecisionOnAction decide(
         CallGoesAsStartingModel(sonnet, rules: rules),
         entries: EntriesReadFromTrajectory(trajectoryId, modelEntries.entries),
       ),
-  onPost: (_) => GrantPost(account: hart, by: byRow),
+  onPost: (_) => post ?? grantOf(drawingOf(['done'])),
 );
+
+/// A post granted in [shape] as [drawn].
+GrantPost grantOf(DrawnPost drawn, {PostShape? shape}) =>
+    GrantPost(shape: shape ?? webShape, account: hart, drawn: drawn, by: byRow);
 
 /// One proposal of each case.
 List<ProposalToDecide> eachCase() => [
@@ -249,17 +199,19 @@ List<ProposalToDecide> eachCase() => [
   proposalOf(MakeWebRequestsAction(ChangingRequests.of([teamsPost('hi')])!)),
   proposalOf(FetchAction(WebFetch(teams, keep: BodyToKeep.text))),
   proposalOf(AskTheModelAction(modelCall)),
-  proposalOf(PostAction(content), post: toTeams),
-  proposalOf(PostAction(content), post: toSlack),
+  proposalOf(PostAction(content), at: teamsAddress),
 ];
 
 /// [body] read back as the flight director's history reads it, which must be a
 /// decision on a proposal.
 FlightDirectorDecisionOnAction historyOf(Uint8List body) =>
-    switch (FlightDirectorDecisionEntry.readFromHistory(body)) {
+    switch (FlightDirectorDecisionEntry.readFromHistory(
+      body,
+      modelDrivers: declaredModelDrivers,
+    )) {
       final FlightDirectorDecisionOnAction d => d,
-      FlightDirectorRefusalOfUndecidedEntry() => fail(
-        'a refusal, not a decision',
+      LiveTextPermission() || FlightDirectorRefusalOfUndecidedEntry() => fail(
+        'not a decision on a proposal',
       ),
     };
 
@@ -270,7 +222,10 @@ FlightDirectorDecisionOnAction throughBody(FlightDirectorDecisionOnAction d) =>
 /// Why [body] is refused; null when it reads.
 String? whyNot(Uint8List body) {
   try {
-    FlightDirectorDecisionEntry.readFromHistory(body);
+    FlightDirectorDecisionEntry.readFromHistory(
+      body,
+      modelDrivers: declaredModelDrivers,
+    );
     return null;
   } on FormatException catch (e) {
     return e.message;
@@ -479,7 +434,6 @@ void main() {
         AllowedFetch,
         AllowedModelCall,
         AllowedPost,
-        AllowedPost,
       ],
     );
     expect(
@@ -498,7 +452,6 @@ void main() {
         'web-driver',
         'web-driver',
         'claude-code-driver',
-        'web-driver',
         'web-driver',
       ],
     );
@@ -612,7 +565,7 @@ void main() {
       FileDriver(FileDriverUser.of(otherSuit)),
       ProgramDriver(ProgramDriverUser.of(suit)),
       WebDriver.web,
-      ModelDriver.named(claudeCodeDriver)!,
+      ModelDriver.declared(claudeCodeDriver)!,
     ]) {
       expect(
         FlightDirectorDecisionOnAction.readForDriver(
@@ -627,7 +580,7 @@ void main() {
     expect(
       FlightDirectorDecisionOnAction.readForDriver(
         model.toEntryBody(),
-        ModelDriver.named(claudeCodeDriver)!,
+        ModelDriver.declared(claudeCodeDriver)!,
       ),
       isA<ForThisDriver>(),
     );
@@ -686,24 +639,6 @@ void main() {
           startsWith('decided: not a JSON object'),
         ),
       ),
-    );
-  });
-
-  test('a recorded post carrying a grant to post through a driver is refused '
-      'at its endpoint', () {
-    final post = decide(proposalOf(PostAction(content), post: toTeams));
-    final postCase =
-        decisionJson(post)['post']!
-            as Map<String, Object?>; // cast-ok: as written
-    final throughDriver = jsonDecode(jsonEncode(postToWhatsApp.toJson()));
-    expect(
-      whyNot(
-        rewritten(post, {
-          'post': {...postCase, 'granted': throughDriver},
-        }),
-      ),
-      'decided.decision.post.granted.to: not a post endpoint sent as web '
-      'requests',
     );
   });
 
@@ -808,53 +743,74 @@ void main() {
       ProgramDriver(ProgramDriverUser.of(suit)).name,
       WebDriver.web.name,
     ]) {
-      expect(ModelDriver.named(name), isNull, reason: '$name');
+      expect(ModelDriver.declared(name), isNull, reason: '$name');
     }
   });
 
-  test('a post is drawn from its own content to the endpoint on record, as '
-      'the ruling\'s account', () {
-    final teamsPost =
-        decide(proposalOf(PostAction(content), post: toTeams)).decision
+  test('a post keeps the content its proposal held, the endpoint on record '
+      "and the ruling's account and row", () {
+    final post =
+        decide(proposalOf(PostAction(content), at: teamsAddress)).decision
             as AllowedPost; // cast-ok: a post decided granting
-    final granted =
-        teamsPost.granted
-            as GrantToPostUnderWebAddress; // cast-ok: a Teams endpoint
-    expect(granted.to, same(teamsEndpoint));
-    expect(
-      [
-        for (final r in granted.requests)
-          (r.proposed.account, r.proposed.body?.text),
-      ],
-      [(hart, teamsMessageOf('done'))],
-    );
-    expect(teamsPost.by, byRow);
+    expect(post.granted.content, content);
+    expect(post.granted.to, same(postEndpoint));
+    expect(post.granted.asAccount, hart);
+    expect(post.by, byRow);
   });
 
-  test('a post through a driver is denied as a grant that does not fit, '
-      'and a trajectory with no endpoint is refused', () {
-    final whatsApp = decide(
-      proposalOf(PostAction(content), post: ThroughDriverEndpoint(ownWhatsApp)),
+  test('a post goes to the driver its shape names', () {
+    for (final (shape, driver) in <(PostShape, Driver)>[
+      (webShape, WebDriver.web),
+      (xflowShape, XflowDriver.xflow),
+    ]) {
+      final post = decide(
+        proposalOf(PostAction(content), at: teamsAddress),
+        post: grantOf(drawingOf(['done']), shape: shape),
+      );
+      expect(switch (post.decision) {
+        AllowedPost(:final driver) => driver,
+        _ => null,
+      }, driver);
+    }
+  });
+
+  test('a post on a trajectory with no conversation, or with no endpoint, is '
+      'refused', () {
+    for (final TrajectoryAddress? at in [
+      null,
+      (
+        address: teamsAddress.address,
+        containingAddress: null,
+        postEndpoint: null,
+      ),
+    ]) {
+      final decision = decide(proposalOf(PostAction(content), at: at)).decision;
+      expect(switch (decision) {
+        Deny(reason: RefusedByRules(:final why)) => why,
+        _ => null,
+      }, 'no post endpoint');
+    }
+  });
+
+  test('an approval card is refused, since none can be posted yet', () {
+    final decision = decide(
+      proposalOf(
+        PostApprovalCardAction(
+          deniedProposal: fixtureEntryId('a denied proposal'),
+          why: PostText.parse('the customer asked')!,
+        ),
+        at: teamsAddress,
+      ),
     ).decision;
-    expect(switch (whatsApp) {
-      Deny(:final reason) => reason,
-      Allow<Object>() => null,
-    }, isA<GrantDoesNotFit>());
-    expect(
-      (whatsApp as Deny).why,
-      'no driver sends a post to this endpoint',
-    ); // cast-ok: checked above
-    final none = decide(proposalOf(PostAction(content))).decision;
-    expect(
-      (none as Deny).reason,
-      isA<RefusedByRules>(),
-    ); // cast-ok: no endpoint
-    expect(none.why, 'no post endpoint');
+    expect(switch (decision) {
+      Deny(reason: RefusedByRules(:final why)) => why,
+      _ => null,
+    }, 'no approval card can be posted yet');
   });
 
   test('a post never blocks and is never blocked', () {
     final post = decide(
-      proposalOf(PostAction(content), post: toTeams),
+      proposalOf(PostAction(content), at: teamsAddress),
       blocked: {
         StoppedPartwayAt(admission, {
           ChangesAtOrigin(teams),
@@ -1024,10 +980,10 @@ void main() {
     });
     final anywhere = decide(
       proposalOf(FetchAction(WebFetch(downloads, keep: BodyToKeep.text))),
-      fetch: const GrantFetch(
-        rule: RedirectsToAnyPublicSite(),
-        keeps: KeepsWholeBody(),
-        by: AllowedByPerson(),
+      fetch: GrantFetch(
+        rule: const RedirectsToAnyPublicSite(),
+        keeps: const KeepsWholeBody(),
+        by: byPerson,
       ),
     ).decision;
     expect(changesOf(anywhere), {
@@ -1071,7 +1027,7 @@ void main() {
       fetch: GrantFetch(
         rule: const FollowsNoRedirect(),
         keeps: onlyIds,
-        by: const AllowedByPerson(),
+        by: byPerson,
       ),
     );
     expect(
@@ -1257,89 +1213,38 @@ void main() {
     expect(refusals, everyElement(isNot(contains('SENTINEL'))));
   });
 
-  test('a recorded post whose drawn requests can not be read is refused by '
-      'their whole path, never repeating what they held', () {
-    final post = decide(proposalOf(PostAction(content), post: toTeams));
+  test('a recorded post whose drawing was changed is refused, never repeating '
+      'what it held', () {
+    final post = decide(proposalOf(PostAction(content), at: teamsAddress));
     final postCase =
         decisionJson(post)['post']!
             as Map<String, Object?>; // cast-ok: as written
     final granted =
         postCase['granted']! as Map<String, Object?>; // cast-ok: as written
     final drawn =
-        (granted['drawn']! as List<Object?>).single!
-            as Map<String, Object?>; // cast-ok: as written
-    String? drawnAs(Object? newDrawn) => whyNot(
-      rewritten(post, {
-        'post': {
-          ...postCase,
-          'granted': {...granted, 'drawn': newDrawn},
-        },
-      }),
-    );
-
-    final refusals = [
-      drawnAs([
-        {...drawn, 'method': 'marker-SENTINEL'},
-      ]),
-      drawnAs('marker-SENTINEL'),
-    ];
-    expect(refusals, [
-      'decided.decision.post.granted.drawn[0].method: not a method',
-      'decided.decision.post.granted.drawn: not a list',
-    ]);
-    expect(refusals, everyElement(isNot(contains('SENTINEL'))));
-  });
-
-  group("a post's reading rule", () {
-    test('is the writer\'s, recorded with the grant and read back the '
-        'same', () {
-      for (final (to, rule) in [
-        (toTeams, teamsReadingRule),
-        (toSlack, slackReadingRule),
-      ]) {
-        final d = decide(proposalOf(PostAction(content), post: to));
-        final body = d.toEntryBody();
-        final back = historyOf(body);
-        expect(back.toEntryBody(), body);
-        final granted = switch (back.decision) {
-          AllowedPost(:final granted) => granted,
-          _ => fail('not a post'),
-        };
-        final (readingRule, requests) = (granted.readingRule, granted.requests);
-        expect(readingRule, rule);
-        expect(
-          requests.map((r) => r.keeps),
-          everyElement(rule.keeps),
-          reason: 'each request keeps only what the rule reads',
-        );
-      }
-    });
-
-    test('a recorded post with no reading rule, or one that does not '
-        'read, is refused', () {
-      final d = decide(proposalOf(PostAction(content), post: toSlack));
-      final postCase =
-          decisionJson(d)['post']!
-              as Map<String, Object?>; // cast-ok: as written
-      final granted =
-          postCase['granted']! as Map<String, Object?>; // cast-ok: as written
-      String? grantedAs(Map<String, Object?> newGranted) => whyNot(
-        rewritten(d, {
-          'post': {...postCase, 'granted': newGranted},
-        }),
-      );
-      expect(grantedAs({...granted}..remove('readingRule')), isNotNull);
+        granted['drawn']! as Map<String, Object?>; // cast-ok: as written
+    for (final changed in <Object?>[
+      {
+        ...drawn,
+        'bodies': [
+          {'text': 'marker-SENTINEL'},
+        ],
+      },
+      {...drawn, 'bodies': <Object?>[]},
+      'marker-SENTINEL',
+    ]) {
       expect(
-        grantedAs({
-          ...granted,
-          'readingRule': {
-            ...slackReadingRule.toJson(),
-            'refusingStatuses': [500],
-          },
-        }),
-        isNotNull,
+        whyNot(
+          rewritten(post, {
+            'post': {
+              ...postCase,
+              'granted': {...granted, 'drawn': changed},
+            },
+          }),
+        ),
+        allOf(startsWith('decided.decision.post'), isNot(contains('SENTINEL'))),
       );
-    });
+    }
   });
 
   test('a run is recorded under `run`', () {
@@ -1356,7 +1261,7 @@ void main() {
       fetch: GrantFetch(
         rule: const FollowsNoRedirect(),
         keeps: onlyIds,
-        by: const AllowedByPerson(),
+        by: byPerson,
       ),
     );
     final body = fetch.toEntryBody();
@@ -1375,7 +1280,7 @@ void main() {
     final read = ProposalToDecide.read(bytes, (
       id: trajectoryId,
       suit: suit,
-      post: null,
+      at: null,
     ));
     expect(read.id.hex, ObjectId.of(bytes).hex);
     final elsewhere = utf8.encode(
@@ -1386,7 +1291,7 @@ void main() {
       ProposalToDecide.read(elsewhere, (
         id: trajectoryId,
         suit: suit,
-        post: null,
+        at: null,
       )).id,
       isNot(read.id),
     );
@@ -1401,7 +1306,7 @@ void main() {
       expect(switch (ProposalToDecide.read(bytes, (
         id: trajectoryId,
         suit: suit,
-        post: null,
+        at: null,
       ))) {
         NotAProposalToDecide(:final why) => why,
         ProposalToDecide() => null,
@@ -1416,12 +1321,17 @@ void main() {
       WaitsOn(ChangesFileAt(notes.path), allow: admission),
       NoModelDriverForAccount(sonnet.account),
       const RedirectRuleDoesNotFit(),
-      const PostDoesNotFitEndpoint(),
-      const NoDriverForPostEndpoint(),
+      const DrawingDoesNotFitShape(),
+      PostTooLongForShape.of(maxMessages: 1, maxUnitsPerMessage: 200)!,
+      ShapeNotDrawnByConnector(webShape.id),
       NoRowCovers(rules: rules),
       HopsSpent(spentAt: admission),
       ...modelRequestRefusals(),
-      const RefusedByPerson('stopped'),
+      RefusedByPerson(
+        byPerson.person,
+        approval: byPerson.approval,
+        why: 'stopped',
+      ),
     ]) {
       final d = decide(
         proposalOf(ReadAction(RelativePath('a.dart'))),
@@ -1487,6 +1397,47 @@ void main() {
           expect(allow.reads, isEmpty, reason: allow.runtimeType.toString());
           expect(allow.addressedTo.reads, isEmpty);
         }
+      }
+    });
+
+    test('a decided call streams only when its ruling says where its text '
+        'may go', () {
+      Decision decidedWith(LiveTextGrant? liveText) => decide(
+        proposalOf(AskTheModelAction(modelCall)),
+        model: GrantModelCall(
+          CallGoesAsStartingModel(sonnet, rules: rules),
+          entries: EntriesReadFromTrajectory(
+            trajectoryId,
+            modelEntries.entries,
+          ),
+          liveText: liveText,
+        ),
+      ).decision;
+      final grant = LiveTextGrant.of(
+        shape: shapeFor(
+          'xflow-driver',
+          toConversation: true,
+          body: {
+            'text': {
+              'text': {
+                'escape': 'plain',
+                'maxLength': 200,
+                'nonEmpty': false,
+                'source': 'post',
+              },
+            },
+          },
+        ),
+        to: postEndpoint,
+        asAccount: hart,
+        by: byRow,
+      );
+      expect(grant, isNotNull);
+      for (final (liveText, streams) in [(grant, true), (null, false)]) {
+        expect(
+          decidedWith(liveText),
+          isA<AllowedModelCall>().having((c) => c.streams, 'streams', streams),
+        );
       }
     });
 
@@ -1751,7 +1702,7 @@ void main() {
       'decided.decision.model.granted: not a case',
       'decided.decision.action: `action.action` is not one of `read`, '
           '`read-bytes`, `write`, `run`, `make-web-requests`, `fetch`, '
-          '`post-to-trajectory-conversation`, `model`',
+          '`post-to-trajectory-conversation`, `post-approval-card`, `model`',
     ]);
     for (final why in refusals) {
       expect(why, isNot(contains('SENTINEL')));
@@ -1830,7 +1781,7 @@ void main() {
         fetch: GrantFetch(
           rule: toTeams,
           keeps: const KeepsWholeBody(),
-          by: const AllowedByPerson(),
+          by: byPerson,
         ),
       ) as AllowedFetch; // cast-ok: decided granting
       final fetch = allow.granted.request;
@@ -1843,49 +1794,36 @@ void main() {
       expect(fetch.redirects, toTeams);
     });
 
-    test('a post sends exactly the requests its writer drew, to the '
-        "record's endpoint, as the ruling's account", () {
-      final teamsPost =
-          (takenBy(
-                proposalOf(PostAction(content), post: toTeams),
-                WebDriver.web,
-              ) as AllowedPost) // cast-ok: decided granting
-              .granted;
-      expect(teamsPost.to, teamsEndpoint);
-      expect(teamsPost.asAccount, hart);
+    test("a post reaches the web driver as the one request its shape's address "
+        "makes of the record's endpoint, as the ruling's account", () {
+      final post = takenBy(
+        proposalOf(PostAction(content), at: teamsAddress),
+        WebDriver.web,
+      ) as AllowedPost; // cast-ok: decided granting
       expect(
-        [
-          for (final r in teamsPost.requests)
-            (
-              r.proposed.path,
-              r.proposed.account,
-              r.proposed.body?.text,
-              r.redirects,
-            ),
-        ],
+        switch (post.granted.sending) {
+          PostSentAsWebRequests(:final requests) => [
+            for (final r in requests)
+              (
+                r.proposed.origin,
+                r.proposed.path,
+                r.proposed.account,
+                r.proposed.body?.text,
+                r.redirects,
+              ),
+          ],
+          PostBodiesToConversation() => null,
+        },
         [
           (
+            teams,
             conversation,
             hart,
-            teamsMessageOf('done'),
-            RedirectsStayUnder(teamsEndpoint.prefix),
+            '{"text":"done"}',
+            const FollowsNoRedirect(),
           ),
         ],
       );
-      final slackPost =
-          (takenBy(
-                proposalOf(PostAction(content), post: toSlack),
-                WebDriver.web,
-              ) as AllowedPost) // cast-ok: decided granting
-              .granted;
-      expect(slackPost.to, slackEndpoint);
-      expect(
-        [for (final r in slackPost.requests) jsonDecode(r.proposed.body!.text)],
-        [
-          {'channel': 'C123', 'text': 'done'},
-        ],
-      );
-      expect(slackPost.requests.single.proposed.account, hart);
     });
 
     test("a model call is handed the allow's own request id and "
@@ -1893,7 +1831,7 @@ void main() {
       final settings = CallGoesAsStartingModel(sonnet, rules: rules);
       final allow = takenBy(
         proposalOf(AskTheModelAction(modelCall)),
-        ModelDriver.named(claudeCodeDriver)!,
+        ModelDriver.declared(claudeCodeDriver)!,
         model: GrantModelCall(
           settings,
           entries: EntriesReadFromTrajectory(
@@ -2029,61 +1967,26 @@ void main() {
     });
   });
 
-  test("a post's grant refuses what its endpoint can't send", () {
-    for (final (draws, why) in [
-      // Outside the endpoint's prefix.
-      (
-        () => [
-          ProposedRequest.change(
-            teams,
-            method: ChangingMethod.post,
-            path: WebPath.parse('/v3/conversations/other/activities')!,
-            body: TextRequestBody.of(teamsMessageOf('x'), ContentType.json)!,
-          ),
-        ],
-        'outside the prefix',
-      ),
-      // A GET.
-      (() => [ProposedRequest.get(teams, path: conversation)], 'a GET'),
-      // Nothing drawn.
-      (() => <ProposedRequest>[], 'nothing'),
-      // The writer throws an exception, or a bug's error.
-      (() => throw const FormatException('cannot write'), 'an exception'),
-      (() => throw RangeError.range(9, 0, 4), 'an error'),
+  test('a drawing that does not fit the proposal it is for is a recorded '
+      'deny', () {
+    for (final (drawn, why) in [
+      (drawingOf(['something else']), 'words the agent never proposed'),
+      (drawingOf(['done and more']), 'words added to the proposal'),
+      (drawingOf(['done', 'done']), 'more messages than the shape allows'),
+      (drawingOf(['done'], on: 'another root'), "another trajectory's drawing"),
     ]) {
-      final post = decide(
-        proposalOf(
-          PostAction(content),
-          post: UnderWebAddressWithWriter(
-            teamsEndpoint,
-            _DrawsTeamsRequests(draws),
-          ),
-        ),
-      ).decision;
+      final d = decide(
+        proposalOf(PostAction(content), at: teamsAddress),
+        post: grantOf(drawn),
+      );
       expect(
-        switch (post) {
+        switch (throughBody(d).decision) {
           Deny(:final reason) => reason,
-          Allow<Object>() => null,
+          Allow<Object?>() => null,
         },
-        isA<GrantDoesNotFit>(),
+        isA<DrawingDoesNotFitShape>(),
         reason: why,
       );
-    }
-  });
-
-  test('a writer that throws is a recorded deny, not a throw', () {
-    for (final endpoint in <PostEndpointWithWriter>[
-      UnderWebAddressWithWriter(
-        teamsEndpoint,
-        _DrawsTeamsRequests(() => throw StateError('writer bug')),
-      ),
-      PinnedBodyWithWriter(slackEndpoint, _ThrowsPinnedPieces()),
-    ]) {
-      final d = decide(proposalOf(PostAction(content), post: endpoint));
-      expect(switch (throughBody(d).decision) {
-        Deny(:final reason) => reason,
-        Allow<Object?>() => null,
-      }, isA<PostDoesNotFitEndpoint>());
     }
   });
 
@@ -2111,40 +2014,4 @@ void main() {
       _ => null,
     }, byRow);
   });
-}
-
-/// Draws whatever [draws] gives, to test what a Teams grant refuses.
-final class _DrawsTeamsRequests
-    implements WritesPostRequests<PostsUnderWebAddress> {
-  _DrawsTeamsRequests(this.draws);
-
-  final List<ProposedRequest> Function() draws;
-
-  @override
-  List<ProposedRequest> draw(
-    PostsUnderWebAddress to,
-    TrajectoryId trajectory,
-    PostContent content,
-  ) => draws();
-
-  @override
-  CreationReadingRule get readingRule => teamsReadingRule;
-}
-
-/// A Slack writer with a bug: cutting the text throws.
-final class _ThrowsPinnedPieces implements WritesPinnedBodyPostRequests {
-  @override
-  Set<({Origin origin, WebPath path})> get addresses => {
-    (origin: slackEndpoint.origin, path: slackEndpoint.path),
-  };
-
-  @override
-  List<PostText> draw(
-    PostsWithPinnedBodyFields to,
-    TrajectoryId trajectory,
-    PostContent content,
-  ) => throw RangeError.range(9, 0, 4);
-
-  @override
-  CreationReadingRule get readingRule => slackReadingRule;
 }

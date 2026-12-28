@@ -4,7 +4,7 @@ import 'dart:typed_data';
 import 'package:is_action_vocabulary/is_action_vocabulary.dart';
 import 'package:is_agent_loop_entries/is_agent_loop_entries.dart';
 import 'package:is_content_id/is_content_id.dart';
-import 'package:is_driver_unit_take_loop/is_driver_unit_take_loop.dart'
+import 'package:is_driver_vocabulary/is_driver_vocabulary.dart'
     show Driver, FileDriver, ModelDriver, ProgramDriver, WebDriver;
 import 'package:is_flight_director_deciding/is_flight_director_deciding.dart';
 import 'package:is_flight_director_entries/is_flight_director_entries.dart';
@@ -22,7 +22,7 @@ import 'fixtures.dart';
 
 final agency = Agency.parse('hart')!;
 final suit = NumberedSuit.of(agency, 1)!;
-final record = (id: idOf('started root'), suit: suit, post: null);
+final record = (id: idOf('started root'), suit: suit, at: null);
 final PlaceInTrajectory place = ProposedForAnIntent.at(3, 0, 1);
 
 final aProposal = utf8.encode(
@@ -96,7 +96,7 @@ final cases =
 /// Why [body] is refused as history; null when it reads.
 String? whyNot(Uint8List body) {
   try {
-    FlightDirectorDecisionEntry.readFromHistory(body);
+    FlightDirectorDecisionEntry.readFromHistory(body, modelDrivers: const []);
     return null;
   } on FormatException catch (e) {
     return e.message;
@@ -126,6 +126,7 @@ void main() {
         final refusal = make();
         final back = FlightDirectorDecisionEntry.readFromHistory(
           refusal.toEntryBody(),
+          modelDrivers: const [],
         );
         expect(back, refusal);
         expect(back.toEntryBody(), refusal.toEntryBody());
@@ -136,7 +137,7 @@ void main() {
           FileDriver(FileDriverUser.of(suit)),
           ProgramDriver(ProgramDriverUser.of(suit)),
           WebDriver.web,
-          ModelDriver.named(DriverName.parse('claude-code-driver')!)!,
+          ModelDriver.declared(DriverName.parse('claude-code-driver')!)!,
         ]) {
           expect(
             FlightDirectorDecisionOnAction.readForDriver(

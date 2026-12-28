@@ -95,6 +95,8 @@ Future<FlightDirectorRefusalOfUndecidedEntry> _refusalWhenDecisionIsRefused(
     entryIndex: entryIndex,
     writeRefusal: (refusal) async => refused.complete(refusal),
     writeLogbookEntry: (_) async {},
+    writeDrawingRequest: (_) => throw StateError('no post is drawn here'),
+    writeLiveTextPermission: (_) => throw StateError('no call streams here'),
     writeOutcomeExtending: ({
       required proposed,
       required extending,
@@ -105,7 +107,7 @@ Future<FlightDirectorRefusalOfUndecidedEntry> _refusalWhenDecisionIsRefused(
         throw StateError('no call settings are chosen here'),
     writeRefusedCallSettingsChoice: (_) async {},
     agency: testAgency,
-    modelDriverOf: (_) => null,
+    modelDriversByAccount: const {},
     onRead: (_, _) => const GrantRead(by: null),
     onWrite: _unexpected,
     onRun: _unexpectedOfThree,
@@ -197,6 +199,8 @@ void main() {
         if (refused.length == 2) bothRefused.complete();
       },
       writeLogbookEntry: (_) async {},
+      writeDrawingRequest: (_) => throw StateError('no post is drawn here'),
+      writeLiveTextPermission: (_) => throw StateError('no call streams here'),
       writeOutcomeExtending: ({
         required proposed,
         required extending,
@@ -207,7 +211,7 @@ void main() {
           throw StateError('no call settings are chosen here'),
       writeRefusedCallSettingsChoice: (_) async {},
       agency: testAgency,
-      modelDriverOf: (_) => null,
+      modelDriversByAccount: const {},
       onRead: (_, _) => throw StateError('a ruling broke'),
       onWrite: _unexpected,
       onRun: _unexpectedOfThree,
@@ -224,7 +228,8 @@ void main() {
     // What threw goes to the service's own log, never into the answer the
     // loop reads.
     expect(refused.first.why.why, isNot(contains('a ruling broke')));
-    expect(said, contains(contains('a ruling broke')));
+    expect(said, contains(contains('StateError')));
+    expect(said, isNot(contains(contains('a ruling broke'))));
 
     drain.add(null);
     await service.timeout(const Duration(seconds: 5));
