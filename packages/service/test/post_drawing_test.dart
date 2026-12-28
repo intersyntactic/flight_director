@@ -57,6 +57,7 @@ Map<String, Object?> _shapeJson({
   int longest = _longest,
   int? footer,
   int? secondText,
+  int? optionalNote,
 }) => {
   'platform': 'teams',
   'driver': 'xflow-driver',
@@ -82,6 +83,14 @@ Map<String, Object?> _shapeJson({
               'source': 'post',
             },
           },
+        if (optionalNote != null)
+          'notes': {
+            'list': {
+              'of': ['note'],
+              'min': 0,
+              'max': 1,
+            },
+          },
         if (footer != null)
           'footer': {
             'text': {
@@ -93,6 +102,15 @@ Map<String, Object?> _shapeJson({
           },
       },
     },
+    if (optionalNote != null)
+      'note': {
+        'text': {
+          'escape': 'plain',
+          'maxLength': optionalNote,
+          'nonEmpty': true,
+          'source': 'post',
+        },
+      },
   },
   'body': 'body',
   'maxRequestsPerPost': 1,
@@ -500,12 +518,16 @@ void main() {
     'a post whose ruling throws is denied, and the service goes on',
     () async {
       var stopped = false;
+      final said = <String>[];
       final running = run(
-        onPost: (_, _) => throw StateError('the rules broke'),
+        say: said.add,
+        onPost: (_, _) => throw StateError('hi there'),
       );
       unawaited(running._done.whenComplete(() => stopped = true));
       expect(await decision(), _deniedSaying('failed while deciding it'));
       expect(stopped, isFalse);
+      expect(said, contains(contains('StateError')));
+      expect(said, isNot(contains(contains('hi there'))));
     },
   );
 
@@ -518,6 +540,19 @@ void main() {
       await decision(),
       _deniedFor(
         PostTooLongForShape.of(maxMessages: 1, maxUnitsPerMessage: 50),
+      ),
+    );
+  });
+
+  test('a post too long for a shape with a note a message may leave out is '
+      "told the limit on its text, not the note's", () async {
+    await store(_rules(shape: _shapeJson(optionalNote: 20)));
+    run();
+    await answer(await request(), _refuses(WhyNotDrawn.tooLong));
+    expect(
+      await decision(),
+      _deniedFor(
+        PostTooLongForShape.of(maxMessages: 1, maxUnitsPerMessage: _longest),
       ),
     );
   });

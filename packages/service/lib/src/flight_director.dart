@@ -22,11 +22,23 @@ import 'package:is_content_id/is_content_id.dart' show ObjectId;
 import 'package:is_conversation_vocabulary/is_conversation_vocabulary.dart'
     show
         AnswerToDrawingRequest,
+        BodyNode,
+        CardSecretNode,
         DrawnPost,
+        ListInOrderNode,
+        ListNode,
+        LiteralNode,
+        ObjectNode,
+        PinnedNode,
         PlatformName,
         PostShape,
         RefusedToDraw,
+        StreamPositionNode,
+        TemplateName,
+        TemplateNode,
+        TextNode,
         TextSource,
+        TrajectoryNode,
         WhyNotDrawn;
 import 'package:is_deck_chief_entries/is_deck_chief_entries.dart'
     show UsersAssignedToTrajectory;
@@ -498,21 +510,57 @@ PostRuling _rulingOnAnswer(
 /// when the shape has no room for a post's text.
 ///
 /// The shape doesn't say which of its places for a post's text are for a
-/// footer, but a place that must hold text isn't one, since a post may have
-/// no footer. The smallest of those counts, so a post within it fits them
-/// all. When every place may be empty, the largest does.
+/// footer, but a place every message has and must fill isn't one, since a
+/// post may have no footer. The smallest of those counts, so a post within it
+/// fits them all. With none, the largest place does.
 PostTooLongForShape? _tooLongFor(PostShape shape) {
-  final must = <int>[];
-  final may = <int>[];
-  for (final slot in shape.textSlots) {
-    if (slot.source != TextSource.post) continue;
-    (slot.nonEmpty ? must : may).add(slot.maxLength);
-  }
-  if (must.isEmpty && may.isEmpty) return null;
+  final places = [
+    for (final slot in shape.textSlots)
+      if (slot.source == TextSource.post) slot.maxLength,
+  ];
+  if (places.isEmpty) return null;
+  final alwaysFilled = _alwaysFilledIn(shape);
   return PostTooLongForShape.of(
     maxMessages: shape.maxRequestsPerPost,
-    maxUnitsPerMessage: must.isEmpty ? may.reduce(max) : must.reduce(min),
+    maxUnitsPerMessage: alwaysFilled.isEmpty
+        ? places.reduce(max)
+        : alwaysFilled.reduce(min),
   );
+}
+
+/// The longest text of each place for a post's text that every message of
+/// [shape] has and must fill. A list's items are in every message only when
+/// it has one kind of item and at least one of it.
+List<int> _alwaysFilledIn(PostShape shape) {
+  final found = <int>[];
+  final seen = <TemplateName>{};
+  void walk(BodyNode node) {
+    switch (node) {
+      case TextNode(nonEmpty: true, source: TextSource.post, :final maxLength):
+        found.add(maxLength);
+      case ObjectNode(:final fields):
+        fields.values.forEach(walk);
+      case ListInOrderNode(:final items):
+        for (final name in items) {
+          walk(TemplateNode(name));
+        }
+      case ListNode(items: [final only], min: > 0):
+        walk(TemplateNode(only));
+      case TemplateNode(:final name):
+        if (seen.add(name)) walk(shape.templates[name]!); // PostShape.of has it
+      case TextNode() ||
+          ListNode() ||
+          LiteralNode() ||
+          PinnedNode() ||
+          TrajectoryNode() ||
+          StreamPositionNode() ||
+          CardSecretNode():
+        break;
+    }
+  }
+
+  walk(TemplateNode(shape.body));
+  return found;
 }
 
 Future<void> _delay(Duration duration) => Future<void>.delayed(duration);
@@ -1335,18 +1383,13 @@ Future<void> runFlightDirectorService({
 
   // What [decide] answers; null when it throws, which is logged and must
   // refuse the proposal [id] rather than stop the service: the restart
-  // would consider the same proposal and throw again. With [readsPost], only
-  // the error's type is logged, since its message could hold the post's text.
-  T? orNullIfItThrows<T extends Object>(
-    EntryId id,
-    T Function() decide, {
-    bool readsPost = false,
-  }) {
+  // would consider the same proposal and throw again. Only the error's type
+  // is logged, since its message could hold what the agent wrote.
+  T? orNullIfItThrows<T extends Object>(EntryId id, T Function() decide) {
     try {
       return decide();
     } on Object catch (error, stack) {
-      final what = readsPost ? error.runtimeType : error;
-      say('${id.hex}: deciding threw, refusing: $what\n$stack');
+      say('${id.hex}: deciding threw, refusing: ${error.runtimeType}\n$stack');
       return null;
     }
   }
@@ -1387,7 +1430,7 @@ Future<void> runFlightDirectorService({
       // Encoded here so that text it can't encode throws inside the guard.
       request?.toEntryBody();
       return (request: request);
-    }, readsPost: true);
+    });
     if (built == null) return postFailed;
     final request = built.request;
     if (request == null) return const Refuse(DrawingDoesNotFitShape());
@@ -1412,7 +1455,6 @@ Future<void> runFlightDirectorService({
             trajectory: entry.trajectory,
             grant: grant,
           ),
-          readsPost: true,
         ) ??
         postFailed;
   }
@@ -1512,7 +1554,6 @@ Future<void> runFlightDirectorService({
             },
             onPost: (_) => ruledOnPost,
           ),
-          readsPost: proposal.action is PostAction,
         );
         if (decided == null) {
           await writeRefusal(proposal.refusedAsDecidingFailed());
@@ -1576,7 +1617,6 @@ Future<void> runFlightDirectorService({
                 onModelCall: (_) => Refuse(RefusedByRules(why)),
                 onPost: (_) => Refuse(RefusedByRules(why)),
               ),
-              readsPost: proposal.action is PostAction,
             );
             final deniedWritten = switch (denied) {
               null => const DecisionRefused(DecisionNotKept.bytesRefused),

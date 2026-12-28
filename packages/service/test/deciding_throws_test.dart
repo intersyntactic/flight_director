@@ -228,7 +228,8 @@ void main() {
     // What threw goes to the service's own log, never into the answer the
     // loop reads.
     expect(refused.first.why.why, isNot(contains('a ruling broke')));
-    expect(said, contains(contains('a ruling broke')));
+    expect(said, contains(contains('StateError')));
+    expect(said, isNot(contains(contains('a ruling broke'))));
 
     drain.add(null);
     await service.timeout(const Duration(seconds: 5));
