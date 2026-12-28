@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' show max, min;
 import 'dart:typed_data';
 
 import 'package:async/async.dart' show StreamGroup;
@@ -494,22 +495,24 @@ PostRuling _rulingOnAnswer(
 }
 
 /// How long a post in [shape] may be, as the refusal of a longer one; null
-/// when the shape has no room for a post's text. Of several places for it,
-/// the largest counts: a smaller one is for a footer.
+/// when the shape has no room for a post's text.
+///
+/// The shape doesn't say which of its places for a post's text are for a
+/// footer, but a place that must hold text isn't one, since a post may have
+/// no footer. The smallest of those counts, so a post within it fits them
+/// all. When every place may be empty, the largest does.
 PostTooLongForShape? _tooLongFor(PostShape shape) {
-  int? largest;
+  final must = <int>[];
+  final may = <int>[];
   for (final slot in shape.textSlots) {
     if (slot.source != TextSource.post) continue;
-    if (largest == null || slot.maxLength > largest) {
-      largest = slot.maxLength;
-    }
+    (slot.nonEmpty ? must : may).add(slot.maxLength);
   }
-  return largest == null
-      ? null
-      : PostTooLongForShape.of(
-          maxMessages: shape.maxRequestsPerPost,
-          maxUnitsPerMessage: largest,
-        );
+  if (must.isEmpty && may.isEmpty) return null;
+  return PostTooLongForShape.of(
+    maxMessages: shape.maxRequestsPerPost,
+    maxUnitsPerMessage: must.isEmpty ? may.reduce(max) : must.reduce(min),
+  );
 }
 
 Future<void> _delay(Duration duration) => Future<void>.delayed(duration);
@@ -1332,12 +1335,18 @@ Future<void> runFlightDirectorService({
 
   // What [decide] answers; null when it throws, which is logged and must
   // refuse the proposal [id] rather than stop the service: the restart
-  // would consider the same proposal and throw again.
-  T? orNullIfItThrows<T extends Object>(EntryId id, T Function() decide) {
+  // would consider the same proposal and throw again. With [readsPost], only
+  // the error's type is logged, since its message could hold the post's text.
+  T? orNullIfItThrows<T extends Object>(
+    EntryId id,
+    T Function() decide, {
+    bool readsPost = false,
+  }) {
     try {
       return decide();
     } on Object catch (error, stack) {
-      say('${id.hex}: deciding threw, refusing: $error\n$stack');
+      final what = readsPost ? error.runtimeType : error;
+      say('${id.hex}: deciding threw, refusing: $what\n$stack');
       return null;
     }
   }
@@ -1378,7 +1387,7 @@ Future<void> runFlightDirectorService({
       // Encoded here so that text it can't encode throws inside the guard.
       request?.toEntryBody();
       return (request: request);
-    });
+    }, readsPost: true);
     if (built == null) return postFailed;
     final request = built.request;
     if (request == null) return const Refuse(DrawingDoesNotFitShape());
@@ -1403,6 +1412,7 @@ Future<void> runFlightDirectorService({
             trajectory: entry.trajectory,
             grant: grant,
           ),
+          readsPost: true,
         ) ??
         postFailed;
   }
@@ -1502,6 +1512,7 @@ Future<void> runFlightDirectorService({
             },
             onPost: (_) => ruledOnPost,
           ),
+          readsPost: proposal.action is PostAction,
         );
         if (decided == null) {
           await writeRefusal(proposal.refusedAsDecidingFailed());
@@ -1511,6 +1522,8 @@ Future<void> runFlightDirectorService({
         switch (await trajectory.consider(decided)) {
           case AllowKept(entry: final kept, :final allow):
             expireUntaken(entry.id, kept, allow.validUntil);
+            // Written only here: a call allowed just before the service stops
+            // may have none, and then its reply arrives whole.
             final permission = switch (liveText) {
               null => null,
               final grant => LiveTextPermission.of(
@@ -1563,6 +1576,7 @@ Future<void> runFlightDirectorService({
                 onModelCall: (_) => Refuse(RefusedByRules(why)),
                 onPost: (_) => Refuse(RefusedByRules(why)),
               ),
+              readsPost: proposal.action is PostAction,
             );
             final deniedWritten = switch (denied) {
               null => const DecisionRefused(DecisionNotKept.bytesRefused),

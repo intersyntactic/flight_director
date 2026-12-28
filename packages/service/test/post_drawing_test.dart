@@ -53,7 +53,11 @@ const _longest = 200;
 
 /// A shape whose one body is a post's text, handed to the conversation by
 /// xflow's driver.
-Map<String, Object?> _shapeJson({int longest = _longest, int? footer}) => {
+Map<String, Object?> _shapeJson({
+  int longest = _longest,
+  int? footer,
+  int? secondText,
+}) => {
   'platform': 'teams',
   'driver': 'xflow-driver',
   'toConversation': {'pinned': 'conversation'},
@@ -69,6 +73,15 @@ Map<String, Object?> _shapeJson({int longest = _longest, int? footer}) => {
             'source': 'post',
           },
         },
+        if (secondText != null)
+          'again': {
+            'text': {
+              'escape': 'plain',
+              'maxLength': secondText,
+              'nonEmpty': true,
+              'source': 'post',
+            },
+          },
         if (footer != null)
           'footer': {
             'text': {
@@ -229,6 +242,8 @@ void main() {
     Set<PlatformName>? drawsPostsFor,
     Duration drawnWithin = const Duration(seconds: 30),
     PostLookup Function(TrajectoryId trajectory, PostAction action)? onPost,
+    void Function(String line)? say,
+    DateTime Function() now = DateTime.now,
   }) {
     final platforms = drawsPostsFor ?? {_teams};
     final grants = GrantsReaches(agency: testAgency);
@@ -252,7 +267,8 @@ void main() {
         writeOutcomeExtending: entries.writeOutcomeExtending,
         writeAllowedCallSettingsChoice: entries.writeAllowedCallSettingsChoice,
         writeRefusedCallSettingsChoice: entries.writeRefusedCallSettingsChoice,
-        say: (_) {},
+        say: say ?? (_) {},
+        now: now,
         onTrajectoryStarted: (trajectory, at, makeup, admission) =>
             grants.noteTrajectoryStart(
               trajectory,
@@ -492,6 +508,31 @@ void main() {
       expect(stopped, isFalse);
     },
   );
+
+  test('a post too long for a shape holding its text twice is told the '
+      'smaller limit', () async {
+    await store(_rules(shape: _shapeJson(secondText: 50)));
+    run();
+    await answer(await request(), _refuses(WhyNotDrawn.tooLong));
+    expect(
+      await decision(),
+      _deniedFor(
+        PostTooLongForShape.of(maxMessages: 1, maxUnitsPerMessage: 50),
+      ),
+    );
+  });
+
+  test("an error while deciding a post is logged without its message, which "
+      "could hold the post's text", () async {
+    final said = <String>[];
+    run(say: said.add, now: () => throw StateError('hi there'));
+    await answer(await request(), _drawsIt);
+    await eventually(
+      () => said.where((line) => line.contains('deciding threw')).firstOrNull,
+    );
+    expect(said, contains(contains('StateError')));
+    expect(said, isNot(contains(contains('hi there'))));
+  });
 
   test('a drawing made before a restart still counts when the rules go back '
       'to the shape it was drawn in', () async {
