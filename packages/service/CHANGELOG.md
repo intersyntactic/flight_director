@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.16.1
+
+- On is_flight_rules ^0.33.2.
+
 ## 0.16.0
 
 - **Breaking:** no longer re-exports is_flight_director_deciding,
