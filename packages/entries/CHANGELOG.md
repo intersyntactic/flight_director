@@ -27,6 +27,9 @@
   `drawing-request.<platform>` and `answer-to-drawing-request.<platform>`;
   the answer is conversation's `AnswerToDrawingRequest`, extending the
   request. A card's secrets are never in it.
+- `ApprovalCardClosed` records how an approval card ended: approved or
+  refused by a person the row names, or timed out. Its id is the approval an
+  `AllowedByPerson` names. A press that doesn't count has no entry.
 - An allowed approval card is an `AllowedPost`. Its entry holds the card's
   two secrets, which its driver needs; `describe` never prints them.
 

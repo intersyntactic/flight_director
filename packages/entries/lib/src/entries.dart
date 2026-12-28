@@ -31,6 +31,7 @@ import 'package:is_trajectory_os_user_vocabulary/is_trajectory_os_user_vocabular
 import 'package:is_web_request_vocabulary/is_web_request_vocabulary.dart';
 
 part 'allow.dart';
+part 'approval_card_closed.dart';
 part 'call_settings.dart';
 part 'decision_entry.dart';
 part 'drawing_request.dart';
