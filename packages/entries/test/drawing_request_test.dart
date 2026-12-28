@@ -11,11 +11,11 @@ void main() {
   final post = postBy('web-driver');
   final card = approvalCard();
 
-  PostToDraw? ask(
+  DrawingRequest? ask(
     GrantToPost like, {
     PostEndpoint? to,
     ApprovedText? content,
-  }) => PostToDraw.of(
+  }) => DrawingRequest.of(
     proposal: fixtureEntryId('the proposal'),
     trajectory: idOf('started root'),
     shape: like.shape,
@@ -26,7 +26,7 @@ void main() {
   for (final (name, like) in [('a post', post), ('an approval card', card)]) {
     test('$name asked for reads back to the same bytes', () {
       final body = ask(like)!.toEntryBody();
-      final back = PostToDraw.fromEntryBody(body);
+      final back = DrawingRequest.fromEntryBody(body);
       expect(back.toEntryBody(), body);
       expect(back.proposal, fixtureEntryId('the proposal'));
       expect(back.trajectory, idOf('started root'));
@@ -63,24 +63,24 @@ void main() {
     final text = utf8.decode(ask(post)!.toEntryBody());
     final more = text.replaceFirst('{', '{"secret":"x",');
     expect(
-      () => PostToDraw.fromEntryBody(utf8.encode(more)),
+      () => DrawingRequest.fromEntryBody(utf8.encode(more)),
       throwsFormatException,
     );
   });
 
   test('each platform has kinds of its own', () {
     PlatformName named(String name) => PlatformName.parse(name)!;
-    expect('${ask(post)!.kind}', 'post-to-draw.teams');
+    expect('${ask(post)!.kind}', 'drawing-request.teams');
     expect(
-      '${PostToDraw.answerKindFor(named('teams'))}',
-      'answer-to-post-to-draw.teams',
+      '${DrawingRequest.answerKindFor(named('teams'))}',
+      'answer-to-drawing-request.teams',
     );
     // A platform whose name copies the answer's form gets neither of them.
-    final sly = named('answer-to-post-to-draw');
+    final sly = named('answer-to-drawing-request');
     expect({
       for (final platform in [named('teams'), named('slack'), sly]) ...[
-        PostToDraw.kindFor(platform),
-        PostToDraw.answerKindFor(platform),
+        DrawingRequest.kindFor(platform),
+        DrawingRequest.answerKindFor(platform),
       ],
     }, hasLength(6));
   });

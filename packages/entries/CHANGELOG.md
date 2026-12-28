@@ -17,6 +17,16 @@
   deployment's `modelDrivers`, and refuses a model call allowed to a driver
   that isn't one of them. A driver reading with `readForDriver` passes
   nothing new.
+- **Breaking:** `AllowedModelCall.of` takes a `stream`, a
+  `GrantToStreamModelText` or null: the three signed-off shapes a call's text
+  may go out under, the endpoint, the account and the row. A driver writes a
+  call's text while it runs only when `stream` is there. The entry has a
+  `stream` key only then.
+- `DrawingRequest` asks a platform's connector to draw a post or an approval
+  card before anything is decided. Each platform has its own kinds,
+  `drawing-request.<platform>` and `answer-to-drawing-request.<platform>`;
+  the answer is conversation's `AnswerToDrawingRequest`, extending the
+  request. A card's secrets are never in it.
 - An allowed approval card is an `AllowedPost`. Its entry holds the card's
   two secrets, which its driver needs; `describe` never prints them.
 

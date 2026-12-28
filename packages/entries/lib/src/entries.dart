@@ -33,7 +33,7 @@ import 'package:is_web_request_vocabulary/is_web_request_vocabulary.dart';
 part 'allow.dart';
 part 'call_settings.dart';
 part 'decision_entry.dart';
+part 'drawing_request.dart';
 part 'model_request_reading.dart';
-part 'post_to_draw.dart';
 part 'stream_grant.dart';
 part 'wire_reading.dart';

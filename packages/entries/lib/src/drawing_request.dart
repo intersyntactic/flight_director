@@ -8,13 +8,13 @@ part of 'entries.dart';
 /// Each platform has a kind of its own for the request ([kindFor]) and for
 /// the answer ([answerKindFor]), so the logbook's sender table can let each
 /// connector read and answer only its own platform's. The answer is
-/// conversation's `AnswerToPostGrant` as JSON, whose `post` is this entry's
-/// id, written extending this entry, so the logbook keeps one.
+/// conversation's `AnswerToDrawingRequest` as JSON, whose `drawingRequest` is
+/// this entry's id, written extending this entry, so the logbook keeps one.
 ///
 /// A card is asked for with its texts only: the values its buttons carry
 /// are never in this entry.
-final class PostToDraw {
-  const PostToDraw._({
+final class DrawingRequest {
+  const DrawingRequest._({
     required this.proposal,
     required this.trajectory,
     required this.shape,
@@ -25,7 +25,7 @@ final class PostToDraw {
   /// Null when no drawing of it could be granted: [to] is not an endpoint
   /// of [shape]'s platform with the values the shape needs, or one of
   /// [shape] and [content] is an approval card's and the other a post's.
-  static PostToDraw? of({
+  static DrawingRequest? of({
     required EntryId proposal,
     required TrajectoryId trajectory,
     required PostShape shape,
@@ -37,7 +37,7 @@ final class PostToDraw {
             for (final (name, value) in to.pins) name: value,
           }) &&
           _isCardShape(shape) == (content is ApprovalCardContent)
-      ? PostToDraw._(
+      ? DrawingRequest._(
           proposal: proposal,
           trajectory: trajectory,
           shape: shape,
@@ -48,14 +48,14 @@ final class PostToDraw {
 
   /// [body], the bytes after the entry's header, read back as
   /// [toEntryBody] wrote it. Throws a [FormatException] naming the part.
-  static PostToDraw fromEntryBody(
+  static DrawingRequest fromEntryBody(
     Uint8List body, {
-    String field = 'postToDraw',
+    String field = 'drawingRequest',
   }) => _at(field, () {
     final json = _oneJsonLine(body, field);
     const keys = {'proposal', 'trajectory', 'shape', 'to', 'content'};
     _exactly(field, json, keys);
-    return PostToDraw.of(
+    return DrawingRequest.of(
           proposal: _entryId(json, 'proposal', field),
           trajectory:
               TrajectoryId.parse(json.string('trajectory')) ??
@@ -69,11 +69,11 @@ final class PostToDraw {
 
   /// The kind a post for [platform] is asked for under.
   static SenderWritableKind kindFor(PlatformName platform) =>
-      _kindNamed('post-to-draw.${platform.value}');
+      _kindNamed('drawing-request.${platform.value}');
 
   /// The kind [platform]'s connector answers under.
   static SenderWritableKind answerKindFor(PlatformName platform) =>
-      _kindNamed('answer-to-post-to-draw.${platform.value}');
+      _kindNamed('answer-to-drawing-request.${platform.value}');
 
   // A platform name holds no dot, so no platform's request kind can be
   // another platform's answer kind.
