@@ -88,6 +88,7 @@ Future<List<Uint8List>> _decisionsOver(
     writeRefusal: writer.writeRefusal,
     writeLogbookEntry: writer.writeLogbookEntry,
     writeDrawingRequest: writer.writeDrawingRequest,
+    writeLiveTextPermission: writer.writeLiveTextPermission,
     writeOutcomeExtending: writer.writeOutcomeExtending,
     writeAllowedCallSettingsChoice: writer.writeAllowedCallSettingsChoice,
     writeRefusedCallSettingsChoice: writer.writeRefusedCallSettingsChoice,
@@ -178,7 +179,8 @@ _decidedWithRequestOn({required bool onItsOwnTrajectory}) async {
       decision: decision,
       entries: [...backlog, proposal],
     ),
-    FlightDirectorRefusalOfUndecidedEntry() => fail('refused undecided'),
+    LiveTextPermission() ||
+    FlightDirectorRefusalOfUndecidedEntry() => fail('not a decision'),
   };
 }
 

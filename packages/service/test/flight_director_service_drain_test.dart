@@ -231,6 +231,7 @@ void main() {
       writeRefusal: entryWriter.writeRefusal,
       writeLogbookEntry: entryWriter.writeLogbookEntry,
       writeDrawingRequest: entryWriter.writeDrawingRequest,
+      writeLiveTextPermission: entryWriter.writeLiveTextPermission,
       writeAllowedCallSettingsChoice:
           entryWriter.writeAllowedCallSettingsChoice,
       writeRefusedCallSettingsChoice:
@@ -308,6 +309,7 @@ void main() {
       writeRefusal: writer.writeRefusal,
       writeLogbookEntry: writer.writeLogbookEntry,
       writeDrawingRequest: writer.writeDrawingRequest,
+      writeLiveTextPermission: writer.writeLiveTextPermission,
       writeAllowedCallSettingsChoice: writer.writeAllowedCallSettingsChoice,
       writeRefusedCallSettingsChoice: writer.writeRefusedCallSettingsChoice,
       writeOutcomeExtending: writer.writeOutcomeExtending,
@@ -360,6 +362,7 @@ void main() {
       writeRefusal: writer.writeRefusal,
       writeLogbookEntry: writer.writeLogbookEntry,
       writeDrawingRequest: writer.writeDrawingRequest,
+      writeLiveTextPermission: writer.writeLiveTextPermission,
       writeOutcomeExtending: writer.writeOutcomeExtending,
       writeAllowedCallSettingsChoice: writer.writeAllowedCallSettingsChoice,
       writeRefusedCallSettingsChoice: writer.writeRefusedCallSettingsChoice,

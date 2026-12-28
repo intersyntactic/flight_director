@@ -167,6 +167,7 @@ Future<void> main() async {
       onModelCall: grants.onModelCall,
       onPost: grants.onPost,
       writeDrawingRequest: writer.writeDrawingRequest,
+      writeLiveTextPermission: writer.writeLiveTextPermission,
       drawsPostsFor: drawsPostsFor,
     );
   } on StoppedBeforeTheLogbookAnswered {

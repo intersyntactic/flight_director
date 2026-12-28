@@ -66,6 +66,7 @@ import 'package:is_logbook_vocabulary/is_logbook_vocabulary.dart'
         DecisionBody,
         DecisionHead,
         DenyHead,
+        DriverName,
         Kind,
         SenderWritableKind;
 import 'package:is_account_vocabulary/is_account_vocabulary.dart' show Account;
@@ -326,6 +327,20 @@ final class FlightDirectorEntryWriter
     );
   }
 
+  /// Writes [permission] straight after the call it is for, and returns null;
+  /// or why the logbook won't keep it, when only this one is refused. The
+  /// call goes on either way, and its reply then arrives whole. Any other
+  /// refusal throws.
+  Future<String?> writeLiveTextPermission(LiveTextPermission permission) async {
+    try {
+      await _sendUntilKept(LiveTextPermission.kind, permission.toEntryBody());
+      return null;
+    } on LogbookRefused catch (e) {
+      if (e.reach == RefusalReach.everyWriteLikeIt) rethrow;
+      return e.why;
+    }
+  }
+
   /// Writes [request], which asks a connector to draw a post, and returns
   /// its entry. The same request written again is the same entry. Null when
   /// the logbook can't keep its bytes; any other refusal throws.
@@ -480,20 +495,20 @@ PostRuling _rulingOnAnswer(
 
 /// How long a post in [shape] may be, as the refusal of a longer one; null
 /// when the shape has no room for a post's text. Of several places for it,
-/// the smallest counts, so a post kept within it fits them all.
+/// the largest counts: a smaller one is for a footer.
 PostTooLongForShape? _tooLongFor(PostShape shape) {
-  int? smallest;
+  int? largest;
   for (final slot in shape.textSlots) {
     if (slot.source != TextSource.post) continue;
-    if (smallest == null || slot.maxLength < smallest) {
-      smallest = slot.maxLength;
+    if (largest == null || slot.maxLength > largest) {
+      largest = slot.maxLength;
     }
   }
-  return smallest == null
+  return largest == null
       ? null
       : PostTooLongForShape.of(
           maxMessages: shape.maxRequestsPerPost,
-          maxUnitsPerMessage: smallest,
+          maxUnitsPerMessage: largest,
         );
 }
 
@@ -565,6 +580,7 @@ DateTime? _validUntilOf(
       FlightDirectorDecisionOnAction(decision: final Allow<Object> allow) =>
         allow.validUntil,
       FlightDirectorDecisionOnAction() ||
+      LiveTextPermission() ||
       FlightDirectorRefusalOfUndecidedEntry() => null,
     };
   } on FormatException {
@@ -587,7 +603,7 @@ String _whyDenied(
         return why.why;
       case FlightDirectorDecisionOnAction(decision: Deny(:final why)):
         return why;
-      case FlightDirectorDecisionOnAction():
+      case FlightDirectorDecisionOnAction() || LiveTextPermission():
         break;
     }
   } on FormatException {
@@ -661,6 +677,7 @@ final _resultKind = Kind.outcomeOfProposedAction;
       ) =>
         (trajectory: trajectoryId, route: route),
       FlightDirectorDecisionOnAction() ||
+      LiveTextPermission() ||
       FlightDirectorRefusalOfUndecidedEntry() => null,
     };
   } on FormatException {
@@ -1042,6 +1059,8 @@ Future<void> runFlightDirectorService({
   onPost,
   required Future<EntryId?> Function(DrawingRequest request)
   writeDrawingRequest,
+  required Future<String?> Function(LiveTextPermission permission)
+  writeLiveTextPermission,
   Set<PlatformName> drawsPostsFor = const {},
   Duration drawnWithin = const Duration(seconds: 30),
   Stream<void> drainOn = const _WatchesProcessSigterm(),
@@ -1276,8 +1295,20 @@ Future<void> runFlightDirectorService({
   // rather than only draining whoever happened to be waiting already.
   final deadTrajectory = <TrajectoryId, TrajectoryNeverDecided>{};
 
-  // The first answer to each drawing request, by request, until the post it
-  // is for is decided; a null answer is one that didn't read.
+  // The process each model driver now serves as, for those that can show a
+  // reply's text while the call runs.
+  final showsTextLive = <DriverName, UnitRun>{};
+
+  // Whether the driver [settings]' account maps to can show text live.
+  bool canShowTextLive(CallSettingsGranted settings) =>
+      switch (modelDriversByAccount[settings.settings.account]) {
+        null => false,
+        final driver => showsTextLive.containsKey(driver.name),
+      };
+
+  // The first answer to each drawing request, by request, kept while its
+  // trajectory has a post waiting to be drawn: a rules change can bring back
+  // the shape an earlier request asked for. A null answer didn't read.
   final drawingAnswers =
       <EntryId, ({EntryId entry, AnswerToDrawingRequest? answer})>{};
 
@@ -1289,11 +1320,42 @@ Future<void> runFlightDirectorService({
       DrawingRequest.answerKindFor(platform),
   };
 
+  // Drops the answers no waiting post could still need.
+  void dropUnneededDrawings() {
+    final waiting = {
+      for (final entry in awaitingDrawing.values) entry.trajectory,
+    };
+    drawingAnswers.removeWhere(
+      (_, answered) => !waiting.contains(answered.answer?.trajectory),
+    );
+  }
+
+  // What [decide] answers; null when it throws, which is logged and must
+  // refuse the proposal [id] rather than stop the service: the restart
+  // would consider the same proposal and throw again.
+  T? orNullIfItThrows<T extends Object>(EntryId id, T Function() decide) {
+    try {
+      return decide();
+    } on Object catch (error, stack) {
+      say('${id.hex}: deciding threw, refusing: $error\n$stack');
+      return null;
+    }
+  }
+
+  const postFailed = Refuse(
+    RefusedByRules('the flight director failed while deciding it'),
+  );
+
   // What to rule on [action], the post [entry] proposes; null when its
   // drawing is asked for and not here yet, and [entry] is held until it is.
   Future<PostRuling?> rulingOnPost(_Buffered entry, PostAction action) async {
     final PostGrant grant;
-    switch (onPost(entry.trajectory, action)) {
+    switch (orNullIfItThrows(
+      entry.id,
+      () => onPost(entry.trajectory, action),
+    )) {
+      case null:
+        return postFailed;
       case PostMayNotGo(:final refusal):
         return refusal;
       case PostMayGo(grant: final found):
@@ -1305,13 +1367,20 @@ Future<void> runFlightDirectorService({
         RefusedByRules('nothing here draws posts for ${platform.value}'),
       );
     }
-    final request = DrawingRequest.of(
-      proposal: entry.id,
-      trajectory: entry.trajectory,
-      shape: grant.shape,
-      to: grant.to,
-      content: action.content,
-    );
+    final built = orNullIfItThrows(entry.id, () {
+      final request = DrawingRequest.of(
+        proposal: entry.id,
+        trajectory: entry.trajectory,
+        shape: grant.shape,
+        to: grant.to,
+        content: action.content,
+      );
+      // Encoded here so that text it can't encode throws inside the guard.
+      request?.toEntryBody();
+      return (request: request);
+    });
+    if (built == null) return postFailed;
+    final request = built.request;
     if (request == null) return const Refuse(DrawingDoesNotFitShape());
     final asked = await writeDrawingRequest(request);
     if (asked == null) {
@@ -1325,13 +1394,17 @@ Future<void> runFlightDirectorService({
       dueAfter(drawnWithin, _DrawingOverdue(asked));
       return null;
     }
-    return _rulingOnAnswer(
-      answered.answer,
-      answerEntry: answered.entry,
-      asked: asked,
-      trajectory: entry.trajectory,
-      grant: grant,
-    );
+    return orNullIfItThrows<PostRuling>(
+          entry.id,
+          () => _rulingOnAnswer(
+            answered.answer,
+            answerEntry: answered.entry,
+            asked: asked,
+            trajectory: entry.trajectory,
+            grant: grant,
+          ),
+        ) ??
+        postFailed;
   }
 
   Trajectory? build(TrajectoryId id) {
@@ -1375,21 +1448,6 @@ Future<void> runFlightDirectorService({
         say('${notAProposal.id.hex}: proposal unreadable: ${notAProposal.why}');
         await writeRefusal(notAProposal.refused());
       case final ProposalToDecide proposal:
-        // Deciding reads model-written text. A throw there must refuse this
-        // proposal:
-        // left uncaught it stops the service before anything is written,
-        // and the restart reconsiders the same proposal and throws again.
-        FlightDirectorDecisionOnAction? decidedOrNull(
-          FlightDirectorDecisionOnAction Function() decide,
-        ) {
-          try {
-            return decide();
-          } on Object catch (error, stack) {
-            say('${entry.id.hex}: deciding threw, refusing: $error\n$stack');
-            return null;
-          }
-        }
-
         final PostRuling ruledOnPost;
         if (proposal.action case final PostAction action) {
           final ruling = postRuling ?? await rulingOnPost(entry, action);
@@ -1402,7 +1460,9 @@ Future<void> runFlightDirectorService({
           ruledOnPost = const Refuse(RefusedByRules('not a post'));
         }
 
-        final decided = decidedOrNull(
+        LiveTextGrant? liveText;
+        final decided = orNullIfItThrows(
+          entry.id,
           () => proposal.decided(
             agency: agency,
             validUntil: now().toUtc().add(allowValidFor),
@@ -1415,17 +1475,31 @@ Future<void> runFlightDirectorService({
             onRun: (action) => onRun(entry.trajectory, trajectory.suit, action),
             onWebRequests: (action) => onWebRequests(entry.trajectory, action),
             onFetch: (action) => onFetch(entry.trajectory, action),
-            onModelCall: (action) => onModelCall(
-              entry.trajectory,
-              action,
-              EntriesReadFromTrajectory(
+            onModelCall: (action) {
+              final ruling = onModelCall(
                 entry.trajectory,
-                _entriesTheCallNames(
-                  modelRequestEntriesOf[entry.trajectory] ?? const {},
-                  action.requestEntry,
+                action,
+                EntriesReadFromTrajectory(
+                  entry.trajectory,
+                  _entriesTheCallNames(
+                    modelRequestEntriesOf[entry.trajectory] ?? const {},
+                    action.requestEntry,
+                  ),
                 ),
-              ),
-            ),
+              );
+              switch (ruling) {
+                case Refuse():
+                  return ruling;
+                case GrantModelCall(:final settings, :final entries):
+                  liveText = canShowTextLive(settings) ? ruling.liveText : null;
+                  return GrantModelCall(
+                    settings,
+                    entries: entries,
+                    liveText: liveText,
+                    reliedOn: ruling.reliedOn,
+                  );
+              }
+            },
             onPost: (_) => ruledOnPost,
           ),
         );
@@ -1437,6 +1511,19 @@ Future<void> runFlightDirectorService({
         switch (await trajectory.consider(decided)) {
           case AllowKept(entry: final kept, :final allow):
             expireUntaken(entry.id, kept, allow.validUntil);
+            final permission = switch (liveText) {
+              null => null,
+              final grant => LiveTextPermission.of(
+                decided,
+                call: EntryId.parse(kept.hex)!, // same digest
+                grant: grant,
+              ),
+            };
+            if (permission != null) {
+              if (await writeLiveTextPermission(permission) case final why?) {
+                say('${entry.id.hex}: its text will not be shown live: $why');
+              }
+            }
             return;
           case DenyKept():
             return;
@@ -1461,7 +1548,8 @@ Future<void> runFlightDirectorService({
             // The logbook keeps a deny where an allow can't attach, so the
             // loop waiting on this proposal is answered by one, with the
             // reason.
-            final denied = decidedOrNull(
+            final denied = orNullIfItThrows(
+              entry.id,
               () => proposal.decided(
                 agency: agency,
                 validUntil: now().toUtc(),
@@ -1613,6 +1701,7 @@ Future<void> runFlightDirectorService({
             RefusedByRules('its connector did not draw it in time'),
           ),
         );
+        dropUnneededDrawings();
         continue;
       }
       if (raw is _ExpiryDue) {
@@ -1660,8 +1749,7 @@ Future<void> runFlightDirectorService({
             await considerUnlessAnswered(entry);
           }
           buffered.clear();
-          // Any answer still here is to a post decided before the restart.
-          drawingAnswers.clear();
+          dropUnneededDrawings();
           // Decisions whose proposal was never buffered (the gate shut, or
           // its trajectory no longer live) are finished here. Answering one
           // runs nothing, so chain ownership doesn't matter.
@@ -1854,6 +1942,10 @@ Future<void> runFlightDirectorService({
             await writeLogbookEntry(line);
             break;
           }
+          // A live text permission decides no proposal: it is on a model
+          // call's allow, and nothing waits on it. Its chain is left out of
+          // [proposalOfChainEntry], so its take and outcome are passed over.
+          if (parsed.head case AllowHead(liveText: true)) break;
           // A decision attaches to its proposal by naming it, and the
           // logbook checked that name when it kept the entry.
           final proposal = EntryId.parse(parsed.proposal.hex)!; // same digest
@@ -2089,8 +2181,16 @@ Future<void> runFlightDirectorService({
               :final programsFolder,
             ):
               onProgramDriverServing?.call(user, run, programsFolder);
-            case OtherDriverProcessServing():
-              break;
+            case OtherDriverProcessServing(
+              :final driver,
+              :final run,
+              :final streamsModelText,
+            ):
+              if (streamsModelText) {
+                showsTextLive[driver] = run;
+              } else {
+                showsTextLive.remove(driver);
+              }
           }
 
         case Entry(:final kind, :final id, :final body)
@@ -2103,6 +2203,9 @@ Future<void> runFlightDirectorService({
             say(line);
             await writeLogbookEntry(line);
             break;
+          }
+          if (showsTextLive[stopped.driver] == stopped.run) {
+            showsTextLive.remove(stopped.driver);
           }
           if (ProgramDriver.named(stopped.driver)?.user case final user?) {
             onProgramDriverStopped?.call(user, stopped.run);
@@ -2127,16 +2230,14 @@ Future<void> runFlightDirectorService({
             // Its message could hold the post's text.
             say('${id.hex}: answer to a drawing request unreadable');
           }
-          final waiting = awaitingDrawing.remove(request);
-          if (caughtUp && waiting == null) {
-            say('${id.hex}: no post is waiting on this drawing, ignored');
-            break;
-          }
           drawingAnswers.putIfAbsent(
             request,
             () => (entry: entryId, answer: answer),
           );
-          if (waiting != null) await consider(waiting);
+          if (awaitingDrawing.remove(request) case final waiting?) {
+            await consider(waiting);
+          }
+          if (caughtUp) dropUnneededDrawings();
 
         case Entry():
           // Every other kind: not ours to act on.

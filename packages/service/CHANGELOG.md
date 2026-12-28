@@ -18,6 +18,11 @@
   a `PostLookup`, and `writeDrawingRequest` is required. Set
   `FLIGHT_DIRECTOR_DRAWS_POSTS_FOR` to the platforms whose connector draws
   here: unset, every post is denied.
+- A model call streams when a rules row lets its trajectory and its driver's
+  running process says it can. Straight after the call's allow the service
+  writes a `LiveTextPermission` to the driver the row's shape names
+  (`writeLiveTextPermission`). It never sees the text. When the logbook keeps
+  no permission, the call goes on and its reply arrives whole.
 - An action whose rules row needs a person's okay is denied, since the
   service doesn't ask for one yet.
 - On the r5 vocabularies, among them rules table format v6. A person's

@@ -180,7 +180,7 @@ List<(String, FlightDirectorDecisionOnAction)> eachCase() {
           asRead,
           CallGoesAsStartingModel(sonnet, rules: rules),
           driver: modelDriver,
-          stream: null,
+          streams: false,
           validUntil: until,
           reliedOn: const [],
         ),
@@ -194,7 +194,7 @@ List<(String, FlightDirectorDecisionOnAction)> eachCase() {
           asRead,
           CallGoesAsStartingModel(sonnet, rules: rules),
           driver: modelDriver,
-          stream: streamThrough('xflow-driver', toConversation: true)!,
+          streams: true,
           validUntil: until,
           reliedOn: const [],
         ),
@@ -444,51 +444,11 @@ void main() {
     });
   });
 
-  group("a model call's text streams only through one driver that can", () {
-    test('the driver its shapes name', () {
-      expect(streamThrough('web-driver'), isNotNull);
-      expect(streamThrough('xflow-driver', toConversation: true), isNotNull);
-    });
-
-    test('never one that sends posts another way, or none', () {
-      expect(streamThrough('xflow-driver'), isNull);
-      expect(streamThrough('claude-code-driver'), isNull);
-    });
-
-    test('never two drivers', () {
-      // Each could carry its own shape, so only the difference refuses it.
-      final web = streamThrough('web-driver')!;
-      final xflow = streamThrough('xflow-driver', toConversation: true)!;
-      expect(
-        GrantToStreamModelText.of(
-          piece: web.piece,
-          retraction: web.retraction,
-          end: xflow.end,
-          to: postEndpoint,
-          asAccount: hart,
-          by: byRow,
-        ),
-        isNull,
-      );
-    });
-
-    test('never to an endpoint its shapes are not for', () {
-      final otherPlatform = PostEndpoint.of(PlatformName.parse('slack')!, {
-        conversationPin: 'c',
-      })!;
-      final otherValues = PostEndpoint.of(PlatformName.parse('teams')!, {
-        PinName.parse('channel')!: 'c',
-      })!;
-      expect(streamThrough('web-driver', to: otherPlatform), isNull);
-      expect(streamThrough('web-driver', to: otherValues), isNull);
-    });
-
-    test('a call that may not stream says nothing about it', () {
-      String bodyOf(String name) => utf8.decode(
-        eachCase().firstWhere((c) => c.$1 == name).$2.toEntryBody(),
-      );
-      expect(bodyOf('model call'), isNot(contains('"stream"')));
-      expect(bodyOf('model call streaming its text'), contains('"stream"'));
-    });
+  test('a call that may not stream says nothing about it', () {
+    String bodyOf(String name) => utf8.decode(
+      eachCase().firstWhere((c) => c.$1 == name).$2.toEntryBody(),
+    );
+    expect(bodyOf('model call'), isNot(contains('"streams"')));
+    expect(bodyOf('model call streaming its text'), contains('"streams":true'));
   });
 }

@@ -96,6 +96,7 @@ Future<FlightDirectorRefusalOfUndecidedEntry> _refusalWhenDecisionIsRefused(
     writeRefusal: (refusal) async => refused.complete(refusal),
     writeLogbookEntry: (_) async {},
     writeDrawingRequest: (_) => throw StateError('no post is drawn here'),
+    writeLiveTextPermission: (_) => throw StateError('no call streams here'),
     writeOutcomeExtending: ({
       required proposed,
       required extending,
@@ -199,6 +200,7 @@ void main() {
       },
       writeLogbookEntry: (_) async {},
       writeDrawingRequest: (_) => throw StateError('no post is drawn here'),
+      writeLiveTextPermission: (_) => throw StateError('no call streams here'),
       writeOutcomeExtending: ({
         required proposed,
         required extending,

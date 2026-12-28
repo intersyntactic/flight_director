@@ -364,7 +364,12 @@ final class ProposalToDecide implements ReadToDecide {
         action,
       )) {
         Refuse(:final reason, :final reliedOn) => deny(reason, reliedOn),
-        GrantModelCall(:final settings, :final entries, :final reliedOn) =>
+        GrantModelCall(
+          :final settings,
+          :final entries,
+          :final liveText,
+          :final reliedOn,
+        ) =>
           entries.trajectory != trajectory.id
               ? deny(ModelRequestEntryMissing(call.request), reliedOn)
               : switch (ModelRequestAsRead.of(call, entries.stored)) {
@@ -376,7 +381,7 @@ final class ProposalToDecide implements ReadToDecide {
                       request,
                       settings,
                       driver: driver,
-                      stream: null,
+                      streams: liveText != null,
                       validUntil: validUntil,
                       reliedOn: reliedOn,
                     ),
@@ -736,6 +741,7 @@ final class GrantModelCall implements ModelCallRuling {
   const GrantModelCall(
     this.settings, {
     required this.entries,
+    this.liveText,
     this.reliedOn = const [],
   });
 
@@ -744,6 +750,11 @@ final class GrantModelCall implements ModelCallRuling {
   /// The request entry and its pieces, with the trajectory whose chain
   /// they were read from.
   final EntriesReadFromTrajectory entries;
+
+  /// Where the reply's text may be shown while the call runs; null when it
+  /// may not. The allow says only that the call streams: the flight director
+  /// writes where in the call's [LiveTextPermission].
+  final LiveTextGrant? liveText;
 
   @override
   final List<EntryId> reliedOn;

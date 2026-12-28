@@ -59,6 +59,11 @@ before both is held until they do, or refused once the trajectory closes.
   drawn against the shape the rules row names. The row is looked up again
   when the answer comes. A post not drawn within 30 seconds is denied, as is
   one for a platform not in `FLIGHT_DIRECTOR_DRAWS_POSTS_FOR`.
+- A model call's text may be **shown live** when a rules row lets its
+  trajectory stream and the newest `driver-process-serving` entry of the
+  call's driver says it can. The service then writes a live text permission on
+  the call's allow. The logbook passes the text between the two drivers; the
+  service never reads it, and passes over the permission's take and outcome.
 - An action whose rules row needs a person's okay is denied: the service
   doesn't ask a person yet.
 - A **call-settings choice** is judged against the newest rules version,

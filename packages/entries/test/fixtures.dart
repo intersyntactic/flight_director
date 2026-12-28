@@ -9,7 +9,7 @@ import 'package:is_agent_loop_entries/is_agent_loop_entries.dart'
 import 'package:is_content_id/is_content_id.dart' show ObjectId;
 import 'package:is_conversation_vocabulary/is_conversation_vocabulary.dart';
 import 'package:is_flight_director_entries/is_flight_director_entries.dart'
-    show GrantToStreamModelText;
+    show LiveTextGrant;
 import 'package:is_flight_rules/is_flight_rules.dart' show AllowedByRow;
 import 'package:is_logbook_vocabulary/is_logbook_vocabulary.dart';
 import 'package:is_model_vocabulary/is_model_vocabulary.dart'
@@ -255,34 +255,33 @@ final cardSecrets = ApprovalCardSecrets.of(
   refuse: ApprovalCardSecret.ofBytes(List.filled(32, 2))!,
 )!;
 
-/// What lets a model call's text stream through [driver] to [to]; null when
-/// it can't.
-GrantToStreamModelText? streamThrough(
+/// What lets a model call's text be shown live through [driver] to [to],
+/// each message holding [body]; null when it can't.
+LiveTextGrant? liveTextThrough(
   String driver, {
   bool toConversation = false,
   PostEndpoint? to,
-}) {
-  PostShape shape(Map<String, Object?> body) => shapeFor(
+  Map<String, Object?>? body,
+}) => LiveTextGrant.of(
+  shape: shapeFor(
     driver,
     toConversation: toConversation,
-    body: {
-      ...body,
-      'at': {'streamPosition': <String, Object?>{}},
-    },
-  );
-  return GrantToStreamModelText.of(
-    piece: shape({'text': textFrom('post')}),
-    retraction: shape({
-      'kind': {'literal': 'retraction'},
-    }),
-    end: shape({
-      'kind': {'literal': 'end'},
-    }),
-    to: to ?? postEndpoint,
-    asAccount: hart,
-    by: byRow,
-  );
-}
+    body: body ?? {'text': liveTextSlot()},
+  ),
+  to: to ?? postEndpoint,
+  asAccount: hart,
+  by: byRow,
+);
+
+/// A slot for the whole reply so far, which may be empty unless [nonEmpty].
+Map<String, Object?> liveTextSlot({bool nonEmpty = false}) => {
+  'text': {
+    'escape': 'plain',
+    'maxLength': 200,
+    'nonEmpty': nonEmpty,
+    'source': 'post',
+  },
+};
 
 /// An approval card asking about `opens an issue`.
 GrantToPost approvalCard() => _granted(

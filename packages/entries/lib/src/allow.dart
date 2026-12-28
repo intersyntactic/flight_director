@@ -318,7 +318,7 @@ final class AllowedModelCall extends Allow<ModelOutput> {
     this.request,
     this.granted, {
     required this.driver,
-    required this.stream,
+    required this.streams,
     required DateTime validUntil,
     required List<EntryId> reliedOn,
   }) : super._(validUntil, reliedOn);
@@ -327,7 +327,7 @@ final class AllowedModelCall extends Allow<ModelOutput> {
     ModelRequestAsRead request,
     CallSettingsGranted granted, {
     required ModelDriver driver,
-    required GrantToStreamModelText? stream,
+    required bool streams,
     required DateTime validUntil,
     required List<EntryId> reliedOn,
   }) = AllowedModelCall._;
@@ -346,9 +346,9 @@ final class AllowedModelCall extends Allow<ModelOutput> {
   @override
   final ModelDriver driver;
 
-  /// What lets [driver] write the call's text while it runs; null when it
-  /// may not, and then it writes none.
-  final GrantToStreamModelText? stream;
+  /// Whether [driver] hands the reply's text on while the call runs. Where
+  /// it goes is said only by the call's [LiveTextPermission].
+  final bool streams;
 
   /// What let it through, read from [granted], so the two can't disagree.
   AllowedBy get by => granted.allowedBy;
@@ -375,7 +375,7 @@ final class AllowedPost extends Allow<List<PostedMessage>> {
   ///   [GrantToPost.sending] says: the web driver sends web requests, and
   ///   xflow's driver hands bodies to a conversation;
   /// - a card is allowed by a row, since a card never waits on a person;
-  /// - it is not a piece of a model call's text, which is no post.
+  /// - it has no stream position, which no post has.
   static AllowedPost? of(
     GrantToPost granted, {
     required AllowedByRowOrPerson by,

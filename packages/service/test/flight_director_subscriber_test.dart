@@ -443,6 +443,7 @@ Future<void> _runService(
     writeRefusal: writeRefusal ?? writer.writeRefusal,
     writeLogbookEntry: writer.writeLogbookEntry,
     writeDrawingRequest: writer.writeDrawingRequest,
+    writeLiveTextPermission: writer.writeLiveTextPermission,
     writeOutcomeExtending: writer.writeOutcomeExtending,
     writeAllowedCallSettingsChoice: writer.writeAllowedCallSettingsChoice,
     writeRefusedCallSettingsChoice: writer.writeRefusedCallSettingsChoice,

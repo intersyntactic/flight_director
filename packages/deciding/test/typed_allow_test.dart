@@ -210,8 +210,8 @@ FlightDirectorDecisionOnAction historyOf(Uint8List body) =>
       modelDrivers: declaredModelDrivers,
     )) {
       final FlightDirectorDecisionOnAction d => d,
-      FlightDirectorRefusalOfUndecidedEntry() => fail(
-        'a refusal, not a decision',
+      LiveTextPermission() || FlightDirectorRefusalOfUndecidedEntry() => fail(
+        'not a decision on a proposal',
       ),
     };
 
@@ -1397,6 +1397,47 @@ void main() {
           expect(allow.reads, isEmpty, reason: allow.runtimeType.toString());
           expect(allow.addressedTo.reads, isEmpty);
         }
+      }
+    });
+
+    test('a decided call streams only when its ruling says where its text '
+        'may go', () {
+      Decision decidedWith(LiveTextGrant? liveText) => decide(
+        proposalOf(AskTheModelAction(modelCall)),
+        model: GrantModelCall(
+          CallGoesAsStartingModel(sonnet, rules: rules),
+          entries: EntriesReadFromTrajectory(
+            trajectoryId,
+            modelEntries.entries,
+          ),
+          liveText: liveText,
+        ),
+      ).decision;
+      final grant = LiveTextGrant.of(
+        shape: shapeFor(
+          'xflow-driver',
+          toConversation: true,
+          body: {
+            'text': {
+              'text': {
+                'escape': 'plain',
+                'maxLength': 200,
+                'nonEmpty': false,
+                'source': 'post',
+              },
+            },
+          },
+        ),
+        to: postEndpoint,
+        asAccount: hart,
+        by: byRow,
+      );
+      expect(grant, isNotNull);
+      for (final (liveText, streams) in [(grant, true), (null, false)]) {
+        expect(
+          decidedWith(liveText),
+          isA<AllowedModelCall>().having((c) => c.streams, 'streams', streams),
+        );
       }
     });
 

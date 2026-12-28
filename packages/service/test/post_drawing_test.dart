@@ -53,7 +53,7 @@ const _longest = 200;
 
 /// A shape whose one body is a post's text, handed to the conversation by
 /// xflow's driver.
-const _shapeJson = <String, Object?>{
+Map<String, Object?> _shapeJson({int longest = _longest, int? footer}) => {
   'platform': 'teams',
   'driver': 'xflow-driver',
   'toConversation': {'pinned': 'conversation'},
@@ -64,11 +64,20 @@ const _shapeJson = <String, Object?>{
         'text': {
           'text': {
             'escape': 'plain',
-            'maxLength': _longest,
+            'maxLength': longest,
             'nonEmpty': true,
             'source': 'post',
           },
         },
+        if (footer != null)
+          'footer': {
+            'text': {
+              'escape': 'plain',
+              'maxLength': footer,
+              'nonEmpty': false,
+              'source': 'post',
+            },
+          },
       },
     },
   },
@@ -78,11 +87,13 @@ const _shapeJson = <String, Object?>{
 
 final _hart = PersonName.parse('hart')!;
 
-/// A rules version whose one row lets any trajectory post in [_shapeJson],
-/// once what [needsFirst] names has happened; no row at all unless
-/// [mayPost].
+/// A rules version whose one row, [row], lets any trajectory post in [shape],
+/// by default [_shapeJson], once what [needsFirst] names has happened; no
+/// row at all unless [mayPost].
 Entry _rules({
   bool mayPost = true,
+  String row = 'may-post',
+  Map<String, Object?>? shape,
   NeedsFirst needsFirst = const NeedsNothingFirst(),
 }) => logbookEntry(
   DockingStationEntryKind.rulesVersion,
@@ -92,11 +103,11 @@ Entry _rules({
       people: PersonAccounts.of({
         _hart: {ActorId.parse('teams:t/hart')!},
       }).toJson(),
-      postShapes: const {'chat': _shapeJson},
+      postShapes: {'chat': shape ?? _shapeJson()},
       rules: [
         if (mayPost)
           MayPost.of(
-            name: RuleName.parse('may-post')!,
+            name: RuleName.parse(row)!,
             where: const Anywhere(),
             goesAs: GoesAsAccount(Account.parse('cam-teams')!),
             shape: PostShapeName.parse('chat')!,
@@ -217,6 +228,7 @@ void main() {
   _Running run({
     Set<PlatformName>? drawsPostsFor,
     Duration drawnWithin = const Duration(seconds: 30),
+    PostLookup Function(TrajectoryId trajectory, PostAction action)? onPost,
   }) {
     final platforms = drawsPostsFor ?? {_teams};
     final grants = GrantsReaches(agency: testAgency);
@@ -236,6 +248,7 @@ void main() {
         writeRefusal: entries.writeRefusal,
         writeLogbookEntry: entries.writeLogbookEntry,
         writeDrawingRequest: entries.writeDrawingRequest,
+        writeLiveTextPermission: entries.writeLiveTextPermission,
         writeOutcomeExtending: entries.writeOutcomeExtending,
         writeAllowedCallSettingsChoice: entries.writeAllowedCallSettingsChoice,
         writeRefusedCallSettingsChoice: entries.writeRefusedCallSettingsChoice,
@@ -256,7 +269,7 @@ void main() {
         onWebRequests: grants.onWebRequests,
         onFetch: grants.onFetch,
         onModelCall: grants.onModelCall,
-        onPost: grants.onPost,
+        onPost: onPost ?? grants.onPost,
         drawsPostsFor: platforms,
         drawnWithin: drawnWithin,
         drainOn: drain.stream,
@@ -453,6 +466,52 @@ void main() {
       expect(ofKind(_requestKind), hasLength(1));
     });
   }
+
+  test('a post too long for its shape is told the limit on its text, not the '
+      "footer's", () async {
+    await store(_rules(shape: _shapeJson(footer: 20)));
+    run();
+    await answer(await request(), _refuses(WhyNotDrawn.tooLong));
+    expect(
+      await decision(),
+      _deniedFor(
+        PostTooLongForShape.of(maxMessages: 1, maxUnitsPerMessage: _longest),
+      ),
+    );
+  });
+
+  test(
+    'a post whose ruling throws is denied, and the service goes on',
+    () async {
+      var stopped = false;
+      final running = run(
+        onPost: (_, _) => throw StateError('the rules broke'),
+      );
+      unawaited(running._done.whenComplete(() => stopped = true));
+      expect(await decision(), _deniedSaying('failed while deciding it'));
+      expect(stopped, isFalse);
+    },
+  );
+
+  test('a drawing made before a restart still counts when the rules go back '
+      'to the shape it was drawn in', () async {
+    final first = run();
+    final asked = await request();
+    runs.remove(first);
+    await first.stop();
+    await answer(asked, _drawsIt);
+    await store(_rules(shape: _shapeJson(longest: 100)));
+
+    run(drawnWithin: const Duration(seconds: 3));
+    final askedAgain = await eventually(
+      () => ofKind(_requestKind).skip(1).firstOrNull,
+    );
+    await store(_rules(row: 'may-post-again'));
+    await answer(askedAgain, _drawsIt);
+
+    expect(await decision(), isA<AllowedPost>());
+    expect(ofKind(_requestKind), hasLength(2));
+  });
 
   test('a post whose row is withdrawn while it waits is denied', () async {
     run();

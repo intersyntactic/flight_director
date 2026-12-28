@@ -35,6 +35,6 @@ part 'approval_card_closed.dart';
 part 'call_settings.dart';
 part 'decision_entry.dart';
 part 'drawing_request.dart';
+part 'live_text_permission.dart';
 part 'model_request_reading.dart';
-part 'stream_grant.dart';
 part 'wire_reading.dart';

@@ -205,6 +205,7 @@ final class GrantsReaches {
         _newestAllowedChoiceOf[trajectory],
       ),
       entries: entries,
+      liveText: _liveTextGranted(rulesVersion, _atOf[trajectory]),
     ),
   };
 
@@ -415,6 +416,21 @@ FetchRuling _grantPlainFetch(
       keeps: keeps,
       by: AllowedByRow(row, rules: rulesVersion.entry),
     ),
+};
+
+/// Where a model call's text may be shown while it runs, by the row that
+/// lets the trajectory at [at] stream; null when none does.
+LiveTextGrant? _liveTextGranted(
+  RulesVersion rulesVersion,
+  TrajectoryAddress? at,
+) => switch (rulesVersion.streamGrantFor(at: at)) {
+  null => null,
+  final stream => LiveTextGrant.of(
+    shape: stream.piece,
+    to: stream.to,
+    asAccount: stream.account,
+    by: AllowedByRow(stream.row, rules: stream.version),
+  ),
 };
 
 CallSettingsGranted _callSettingsGranted(
