@@ -28,7 +28,7 @@ void main() {
           'AGENCY': 'hart',
           'FLIGHT_DIRECTOR_LOGBOOK_SOCKET': harness.socketPath,
           'FLIGHT_DIRECTOR_LOGBOOK_READ_SOCKET': harness.readSocketPath!,
-          'FLIGHT_DIRECTOR_MODEL_DRIVER_USERS': driverUsers.path,
+          'FLIGHT_DIRECTOR_MODEL_DRIVER_BY_ACCOUNT_FILE': driverUsers.path,
         },
       );
       addTearDown(() => program.kill(ProcessSignal.sigkill));

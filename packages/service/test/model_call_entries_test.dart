@@ -14,7 +14,7 @@ import 'package:is_agent_loop_entries/is_agent_loop_entries.dart'
         ProposedForTheModelCall,
         TextFromPieces;
 import 'package:is_content_id/is_content_id.dart' show ObjectId;
-import 'package:is_driver_unit_take_loop/is_driver_unit_take_loop.dart'
+import 'package:is_driver_vocabulary/is_driver_vocabulary.dart'
     show ModelDriver;
 import 'package:is_flight_director_service/is_flight_director_service.dart';
 import 'package:is_flight_director_deciding/is_flight_director_deciding.dart';
@@ -44,7 +44,9 @@ final class _KeepsDecisions implements SendsToTheLogbook {
   }
 }
 
-final _modelDriver = ModelDriver.named(DriverName.parse('claude-a')!)!;
+final _account = Account.parse('nick-claude-team')!;
+
+final _modelDriver = ModelDriver.declared(DriverName.parse('claude-a')!)!;
 
 /// A piece entry holding [text] on [trajectory]'s chain, extending
 /// [previous].
@@ -61,11 +63,66 @@ TextFromPieces _text(Entry piece, String text) => TextFromPieces.of(
   sha256: ObjectId.of(utf8.encode(text)),
 )!;
 
-/// What the flight director decided on a model call proposed on trajectory
-/// A, whose request and pieces are on [requestOn]'s chain.
-Future<FlightDirectorDecisionOnAction> _decidedWithRequestOn({
-  required bool onItsOwnTrajectory,
+/// Runs the service over [backlog], whose first entry is its rules version,
+/// then [live], with [_modelDriver] declared and every model call allowed.
+/// Returns the body of each decision it wrote. [startTimer] starts what an
+/// expiry waits on.
+Future<List<Uint8List>> _decisionsOver(
+  List<Entry> backlog, {
+  List<Entry> live = const [],
+  Timer Function(Duration wait, void Function() then) startTimer = Timer.new,
 }) async {
+  final sends = _KeepsDecisions();
+  final writer = FlightDirectorEntryWriter(sends);
+  final drain = StreamController<void>();
+  final service = runFlightDirectorService(
+    subscribe: () async* {
+      yield* Stream.fromIterable(backlog);
+      yield const CaughtUp(null);
+      yield* Stream.fromIterable(live);
+      await Completer<void>().future;
+    },
+    writer: writer,
+    proposalsEnabled: true,
+    entryIndex: EntryIndex(),
+    writeRefusal: writer.writeRefusal,
+    writeLogbookEntry: writer.writeLogbookEntry,
+    writeOutcomeExtending: writer.writeOutcomeExtending,
+    writeAllowedCallSettingsChoice: writer.writeAllowedCallSettingsChoice,
+    writeRefusedCallSettingsChoice: writer.writeRefusedCallSettingsChoice,
+    say: (_) {},
+    agency: testAgency,
+    modelDriversByAccount: {_account: _modelDriver},
+    onRead: (_, _) => throw StateError('not proposed'),
+    onWrite: (_, _) => throw StateError('not proposed'),
+    onRun: (_, _, _) => throw StateError('not proposed'),
+    onWebRequests: (_, _) => throw StateError('not proposed'),
+    onFetch: (_, _) => throw StateError('not proposed'),
+    onModelCall: (_, _, entries) => GrantModelCall(
+      CallGoesAsStartingModel(
+        ModelAndAccount(
+          account: _account,
+          model: ModelName.parse('claude-opus-5-5')!,
+        ),
+        rules: backlog.first.entryId,
+      ),
+      entries: entries,
+    ),
+    onPost: (_, _) => throw StateError('not proposed'),
+    drainOn: drain.stream,
+    startTimer: startTimer,
+  );
+  await Future<void>.delayed(const Duration(milliseconds: 200));
+  drain.add(null);
+  await service;
+  return sends.decisions;
+}
+
+/// What the flight director decided on a model call proposed on trajectory
+/// A, whose request and pieces are on its own chain or on B's, and the
+/// entries up to and with that proposal.
+Future<({FlightDirectorDecisionOnAction decision, List<Entry> entries})>
+_decidedWithRequestOn({required bool onItsOwnTrajectory}) async {
   final rules = rulesVersionEntry();
   final a = admittedStartingTrajectory(delivery: 'a');
   final b = admittedStartingTrajectory(delivery: 'b');
@@ -99,71 +156,62 @@ Future<FlightDirectorDecisionOnAction> _decidedWithRequestOn({
     place: ProposedForTheModelCall.at(0),
   );
 
-  final sends = _KeepsDecisions();
-  final writer = FlightDirectorEntryWriter(sends);
-  final drain = StreamController<void>();
-  final service = runFlightDirectorService(
-    subscribe: () async* {
-      yield* Stream.fromIterable([
-        rules,
-        a.entry,
-        b.entry,
-        assignedA,
-        assignedB,
-        system,
-        asked,
-        request,
-      ]);
-      yield const CaughtUp(null);
-      yield proposal;
-      await Completer<void>().future;
-    },
-    writer: writer,
-    proposalsEnabled: true,
-    entryIndex: EntryIndex(),
-    writeRefusal: writer.writeRefusal,
-    writeLogbookEntry: writer.writeLogbookEntry,
-    writeOutcomeExtending: writer.writeOutcomeExtending,
-    writeAllowedCallSettingsChoice: writer.writeAllowedCallSettingsChoice,
-    writeRefusedCallSettingsChoice: writer.writeRefusedCallSettingsChoice,
-    say: (_) {},
-    agency: testAgency,
-    modelDriverOf: (_) => _modelDriver,
-    onRead: (_, _) => throw StateError('not proposed'),
-    onWrite: (_, _) => throw StateError('not proposed'),
-    onRun: (_, _, _) => throw StateError('not proposed'),
-    onWebRequests: (_, _) => throw StateError('not proposed'),
-    onFetch: (_, _) => throw StateError('not proposed'),
-    onModelCall: (_, _, entries) => GrantModelCall(
-      CallGoesAsStartingModel(
-        ModelAndAccount(
-          account: Account.parse('nick-claude-team')!,
-          model: ModelName.parse('claude-opus-5-5')!,
-        ),
-        rules: rules.entryId,
-      ),
-      entries: entries,
-    ),
-    onPost: (_, _) => throw StateError('not proposed'),
-    drainOn: drain.stream,
-  );
-  await Future<void>.delayed(const Duration(milliseconds: 200));
-  drain.add(null);
-  await service;
+  final backlog = [
+    rules,
+    a.entry,
+    b.entry,
+    assignedA,
+    assignedB,
+    system,
+    asked,
+    request,
+  ];
+  final decisions = await _decisionsOver(backlog, live: [proposal]);
 
-  expect(sends.decisions, hasLength(1));
+  expect(decisions, hasLength(1));
   return switch (FlightDirectorDecisionEntry.readFromHistory(
-    sends.decisions.single,
+    decisions.single,
+    modelDrivers: [_modelDriver],
   )) {
-    final FlightDirectorDecisionOnAction decision => decision,
+    final FlightDirectorDecisionOnAction decision => (
+      decision: decision,
+      entries: [...backlog, proposal],
+    ),
     FlightDirectorRefusalOfUndecidedEntry() => fail('refused undecided'),
   };
 }
 
 void main() {
+  test('a restart leaves an untaken model call until its allow runs out, '
+      'since its driver is one the deployment declares', () async {
+    final (:decision, :entries) = await _decidedWithRequestOn(
+      onItsOwnTrajectory: true,
+    );
+    final waits = <Duration>[];
+
+    await _decisionsOver(
+      [
+        ...entries,
+        logbookEntry(
+          FlightDirectorDecisionOnAction.kind,
+          null,
+          decision.toEntryBody(),
+        ),
+      ],
+      startTimer: (wait, then) {
+        waits.add(wait);
+        return Timer(wait, then);
+      },
+    );
+
+    expect(waits, [greaterThan(const Duration(minutes: 4))]);
+  });
+
   test('a model call is allowed with its own trajectory\'s request and '
       'pieces, listed as what its driver may read', () async {
-    final decided = await _decidedWithRequestOn(onItsOwnTrajectory: true);
+    final (decision: decided, entries: _) = await _decidedWithRequestOn(
+      onItsOwnTrajectory: true,
+    );
 
     expect(
       decided.decision,
@@ -177,7 +225,9 @@ void main() {
 
   test('a model call whose request is on another trajectory\'s chain is '
       'denied, naming the request as missing', () async {
-    final decided = await _decidedWithRequestOn(onItsOwnTrajectory: false);
+    final (decision: decided, entries: _) = await _decidedWithRequestOn(
+      onItsOwnTrajectory: false,
+    );
 
     expect(
       decided.decision,

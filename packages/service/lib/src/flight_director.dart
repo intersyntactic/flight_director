@@ -18,13 +18,6 @@ import 'package:is_action_vocabulary/is_action_vocabulary.dart'
 import 'package:is_agent_loop_entries/is_agent_loop_entries.dart'
     show ActionProposedByAgentLoop, ModelRequestFromPieces, ModelRequestPiece;
 import 'package:is_content_id/is_content_id.dart' show ObjectId;
-import 'package:is_conversation_vocabulary/is_conversation_vocabulary.dart'
-    show
-        PostEndpoint,
-        PostsThroughDriverToAddress,
-        PostsUnderWebAddress,
-        PostsWithPinnedBodyFields,
-        WritesPostRequests;
 import 'package:is_deck_chief_entries/is_deck_chief_entries.dart'
     show UsersAssignedToTrajectory;
 import 'package:is_docking_station_entries/is_docking_station_entries.dart'
@@ -33,7 +26,6 @@ import 'package:is_docking_station_entries/trajectory_followers.dart'
     show
         CallSettingsChosen,
         CallSettingsChosenRead,
-        DeliveryItem,
         EventGoesOnTrajectory,
         EventJoinsMission,
         EventNotAdmittedRead,
@@ -43,16 +35,17 @@ import 'package:is_docking_station_entries/trajectory_followers.dart'
         TrajectoryClosedRead,
         TrajectoryStarts,
         UnreadableForTrajectoryFollowers,
+        VerdictGoesOnTrajectory,
         readForTrajectoryFollowers;
 import 'package:is_driver_unit_take_loop/is_driver_unit_take_loop.dart'
     show
         DriverProcessServing,
         DriverProcessStopped,
-        ModelDriver,
-        ProgramDriver,
         UnitRun,
         OtherDriverProcessServing,
         ProgramDriverProcessServing;
+import 'package:is_driver_vocabulary/is_driver_vocabulary.dart'
+    show ModelDriver, ProgramDriver;
 import 'package:is_flight_director_deciding/is_flight_director_deciding.dart';
 import 'package:is_flight_director_entries/is_flight_director_entries.dart';
 import 'package:is_flight_rules/is_flight_rules.dart';
@@ -67,16 +60,12 @@ import 'package:is_logbook_vocabulary/is_logbook_vocabulary.dart'
         Kind,
         SenderWritableKind;
 import 'package:is_account_vocabulary/is_account_vocabulary.dart' show Account;
+import 'package:is_media_type/is_media_type.dart' show MediaType;
 import 'package:is_node_vocabulary/is_node_vocabulary.dart'
     show EntryId, TrajectoryId;
 import 'package:is_outcome_vocabulary/is_outcome_vocabulary.dart';
 import 'package:is_program_request_vocabulary/is_program_request_vocabulary.dart'
-    show
-        BuiltFileSaved,
-        MediaType,
-        ProgramsFolder,
-        RunResult,
-        StdoutToBuiltFile;
+    show BuiltFileSaved, ProgramsFolder, RunResult, StdoutToBuiltFile;
 import 'package:is_relative_path_vocabulary/is_relative_path_vocabulary.dart'
     show RelativePath;
 import 'package:is_tool_definition_vocabulary/is_tool_definition_vocabulary.dart'
@@ -417,31 +406,15 @@ final class StoppedBeforeTheLogbookAnswered implements Exception {
 /// so systemd's restart-and-replay does not die on the same entry forever.
 final skippedMalformedEntryKind = Kind.parse('skipped-malformed-entry')!;
 
-/// [endpoint] paired with the one writer that can draw a post for its
-/// kind, as deciding's [TrajectoryOnRecord] wants it; null when there is no
-/// endpoint, or no writer claims the one there is. A post to an endpoint
-/// this trajectory has no writer for runs nothing: deciding denies it the
-/// same way as a post on a trajectory with no endpoint at all.
-PostEndpointWithWriter? _postEndpointWithWriter(
-  PostEndpoint? endpoint,
-  WritesPostRequests<PostsUnderWebAddress>? webAddressPosts,
-  PinnedBodyPostWriters? pinnedBodyPosts,
-) => switch (endpoint) {
-  null => null,
-  final PostsUnderWebAddress to => switch (webAddressPosts) {
-    null => null,
-    final writer => UnderWebAddressWithWriter(to, writer),
-  },
-  final PostsWithPinnedBodyFields to => switch (pinnedBodyPosts?.writerFor(
-    to,
-  )) {
-    null => null,
-    final writer => PinnedBodyWithWriter(to, writer),
-  },
-  // No driver sends a post yet; still paired with its endpoint so a post
-  // to it is denied as NoDriverForPostEndpoint, not as no endpoint at all.
-  final PostsThroughDriverToAddress to => ThroughDriverEndpoint(to),
-};
+/// Where the trajectory [starts] starts is: its conversation's address and
+/// the endpoint its posts go to, from that one entry.
+TrajectoryAddress _addressOf(
+  TrajectoryStarts<TrajectoryMakeup, RulesTable> starts,
+) => (
+  address: starts.address,
+  containingAddress: starts.containingAddress,
+  postEndpoint: starts.postEndpoint,
+);
 
 Future<void> _delay(Duration duration) => Future<void>.delayed(duration);
 
@@ -485,16 +458,29 @@ final class _OpenAllow extends _OpenDecision {
 _OpenDecision _openDecision(
   ObjectId decision,
   DecisionHead head,
-  Uint8List body,
-) => switch (head) {
-  AllowHead() => _OpenAllow(decision, _validUntilOf(body)),
-  DenyHead() => _OpenDeny(decision, _whyDenied(body)),
+  Uint8List body, {
+  required Iterable<ModelDriver> modelDrivers,
+}) => switch (head) {
+  AllowHead() => _OpenAllow(
+    decision,
+    _validUntilOf(body, modelDrivers: modelDrivers),
+  ),
+  DenyHead() => _OpenDeny(
+    decision,
+    _whyDenied(body, modelDrivers: modelDrivers),
+  ),
 };
 
 /// The `validUntil` of the allow [body] holds; null when it can't be read.
-DateTime? _validUntilOf(Uint8List body) {
+DateTime? _validUntilOf(
+  Uint8List body, {
+  required Iterable<ModelDriver> modelDrivers,
+}) {
   try {
-    return switch (FlightDirectorDecisionEntry.readFromHistory(body)) {
+    return switch (FlightDirectorDecisionEntry.readFromHistory(
+      body,
+      modelDrivers: modelDrivers,
+    )) {
       FlightDirectorDecisionOnAction(decision: final Allow<Object> allow) =>
         allow.validUntil,
       FlightDirectorDecisionOnAction() ||
@@ -507,9 +493,15 @@ DateTime? _validUntilOf(Uint8List body) {
 
 /// The words a deny entry gives for itself, whichever of the two deny
 /// shapes [body] holds.
-String _whyDenied(Uint8List body) {
+String _whyDenied(
+  Uint8List body, {
+  required Iterable<ModelDriver> modelDrivers,
+}) {
   try {
-    switch (FlightDirectorDecisionEntry.readFromHistory(body)) {
+    switch (FlightDirectorDecisionEntry.readFromHistory(
+      body,
+      modelDrivers: modelDrivers,
+    )) {
       case FlightDirectorRefusalOfUndecidedEntry(:final why):
         return why.why;
       case FlightDirectorDecisionOnAction(decision: Deny(:final why)):
@@ -573,11 +565,15 @@ final _resultKind = Kind.outcomeOfProposedAction;
 /// for a body that doesn't read.
 ({TrajectoryId trajectory, StdoutToBuiltFile route})? _builtFileRun(
   DecisionHead head,
-  Uint8List body,
-) {
+  Uint8List body, {
+  required Iterable<ModelDriver> modelDrivers,
+}) {
   if (head is! AllowHead) return null;
   try {
-    return switch (FlightDirectorDecisionEntry.readFromHistory(body)) {
+    return switch (FlightDirectorDecisionEntry.readFromHistory(
+      body,
+      modelDrivers: modelDrivers,
+    )) {
       FlightDirectorDecisionOnAction(
         :final trajectoryId,
         decision: AllowedRun(stdout: final StdoutToBuiltFile route),
@@ -876,7 +872,6 @@ Future<void> runFlightDirectorService({
     TrajectoryAddress? at,
     TrajectoryMakeup makeup,
     EntryId admission,
-    PostEndpoint? postEndpoint,
   )?
   onTrajectoryStarted,
   void Function(RulesVersion? version)? onRulesVersion,
@@ -901,7 +896,7 @@ Future<void> runFlightDirectorService({
   })?
   onBuiltFileSaved,
   required Agency agency,
-  required ModelDriver? Function(Account account) modelDriverOf,
+  required Map<Account, ModelDriver> modelDriversByAccount,
   required ReadRuling Function(TrajectoryId trajectory, RelativePath path)
   onRead,
   required WriteRuling Function(TrajectoryId trajectory, WriteAction action)
@@ -927,8 +922,6 @@ Future<void> runFlightDirectorService({
   onModelCall,
   required PostRuling Function(TrajectoryId trajectory, PostAction action)
   onPost,
-  WritesPostRequests<PostsUnderWebAddress>? webAddressPosts,
-  PinnedBodyPostWriters? pinnedBodyPosts,
   Stream<void> drainOn = const _WatchesProcessSigterm(),
   Duration allowValidFor = const Duration(minutes: 5),
   DateTime Function() now = _readTheSystemClock,
@@ -936,7 +929,6 @@ Future<void> runFlightDirectorService({
 }) async {
   final rulesOf = <TrajectoryId, TrajectoryMakeup>{};
   final suitOf = <TrajectoryId, Suit>{};
-  final postEndpointOf = <TrajectoryId, PostEndpoint?>{};
 
   // Each open trajectory's model-request and model-request-piece entries,
   // by id, as the logbook stores them, read from that trajectory's own
@@ -1002,7 +994,7 @@ Future<void> runFlightDirectorService({
   // each trajectory's own conversation address, duplicated from what
   // [onTrajectoryStarted] already reports, since [GrantsReaches] keeps
   // its own copy privately and judging needs one here too.
-  final admittedEventOf = <DeliveryItem, TrajectoryId>{};
+  final admittedEventOf = <ObjectId, TrajectoryId>{};
   final atOf = <TrajectoryId, TrajectoryAddress?>{};
 
   // The newest `rules-version` this service has read, the same value
@@ -1132,11 +1124,11 @@ Future<void> runFlightDirectorService({
   // Choices whose event has no admission yet, by event. The choice names
   // only its event, and the admission can follow it in the log.
   final choicesAwaitingAdmission =
-      <DeliveryItem, List<({EntryId entry, CallSettingsChosen choice})>>{};
+      <ObjectId, List<({EntryId entry, CallSettingsChosen choice})>>{};
 
   // [event] is admitted onto [trajectoryId]: every choice held for it is
   // taken now, in the order it arrived.
-  Future<void> admit(DeliveryItem event, TrajectoryId trajectoryId) async {
+  Future<void> admit(ObjectId event, TrajectoryId trajectoryId) async {
     admittedEventOf[event] = trajectoryId;
     final held = choicesAwaitingAdmission.remove(event);
     if (held == null) return;
@@ -1194,11 +1186,7 @@ Future<void> runFlightDirectorService({
     final TrajectoryOnRecord record = (
       id: entry.trajectory,
       suit: trajectory.suit,
-      post: _postEndpointWithWriter(
-        postEndpointOf[entry.trajectory],
-        webAddressPosts,
-        pinnedBodyPosts,
-      ),
+      at: atOf[entry.trajectory],
     );
     switch (ProposalToDecide.read(entry.recorded, record)) {
       case final NotAProposalToDecide notAProposal:
@@ -1227,7 +1215,7 @@ Future<void> runFlightDirectorService({
             // Nothing yet tracks which entries on the trajectory's chain
             // block a change, so nothing is ever blocked.
             blocked: const <BlockingEntry>{},
-            modelDriverOf: modelDriverOf,
+            modelDriverOf: (account) => modelDriversByAccount[account],
             onRead: (path) => onRead(entry.trajectory, path),
             onWrite: (action) => onWrite(entry.trajectory, action),
             onRun: (action) => onRun(entry.trajectory, trajectory.suit, action),
@@ -1284,7 +1272,7 @@ Future<void> runFlightDirectorService({
                 agency: agency,
                 validUntil: now().toUtc(),
                 blocked: const <BlockingEntry>{},
-                modelDriverOf: modelDriverOf,
+                modelDriverOf: (account) => modelDriversByAccount[account],
                 onRead: (_) => Refuse(RefusedByRules(why)),
                 onWrite: (_) => Refuse(RefusedByRules(why)),
                 onRun: (_) => Refuse(RefusedByRules(why)),
@@ -1488,28 +1476,16 @@ Future<void> runFlightDirectorService({
             trajectoryMakeup: _readMakeup,
             rulesTable: RulesTable.fromJson,
           )) {
-            case TrajectoryStarts<TrajectoryMakeup, RulesTable>(
-              event: final event,
-              trajectory: final trajectoryId,
-              address: final address,
-              containingAddress: final containingAddress,
-              trajectoryMakeup: final makeup,
-              postEndpoint: final postEndpoint,
-            ):
+            case final TrajectoryStarts<TrajectoryMakeup, RulesTable> starts:
+              final TrajectoryStarts(
+                :event,
+                trajectory: trajectoryId,
+                trajectoryMakeup: makeup,
+              ) = starts;
               rulesOf[trajectoryId] = makeup;
-              postEndpointOf[trajectoryId] = postEndpoint;
-              final at = (
-                address: address,
-                containingAddress: containingAddress,
-              );
+              final at = _addressOf(starts);
               atOf[trajectoryId] = at;
-              onTrajectoryStarted?.call(
-                trajectoryId,
-                at,
-                makeup,
-                entryId,
-                postEndpoint,
-              );
+              onTrajectoryStarted?.call(trajectoryId, at, makeup, entryId);
               await admit(event, trajectoryId);
               if (build(trajectoryId) != null) {
                 await releaseAwaiting(trajectoryId);
@@ -1519,6 +1495,8 @@ Future<void> runFlightDirectorService({
               trajectory: final trajectoryId,
             ):
               await admit(event, trajectoryId);
+            // No approval card is posted yet, so no verdict answers one.
+            case VerdictGoesOnTrajectory<TrajectoryMakeup, RulesTable>():
             case EventJoinsMission<TrajectoryMakeup, RulesTable>():
             case EventNotAdmittedRead<TrajectoryMakeup, RulesTable>():
             case NotADecision<TrajectoryMakeup, RulesTable>():
@@ -1533,7 +1511,8 @@ Future<void> runFlightDirectorService({
               // readable even though the JSON it names wasn't, so whatever
               // consider() is holding for it is refused immediately rather
               // than left waiting on rules that will never arrive.
-              final line = '${id.hex}: admitted entry unreadable: $why';
+              final line =
+                  '${id.hex}: admitted entry unreadable: ${why.message}';
               say(line);
               await writeLogbookEntry(line);
               await refuseAwaiting(
@@ -1574,13 +1553,15 @@ Future<void> runFlightDirectorService({
               // A rules version that can't be read may be a withdrawal, so
               // the rules before it no longer hold: every action is refused
               // as having no rules entry until a readable version arrives.
-              final line = '${id.hex}: rules-version entry unreadable: $why';
+              final line =
+                  '${id.hex}: rules-version entry unreadable: ${why.message}';
               say(line);
               await writeLogbookEntry(line);
               currentRulesVersion = null;
               onRulesVersion?.call(null);
             case TrajectoryStarts<TrajectoryMakeup, RulesTable>():
             case EventGoesOnTrajectory<TrajectoryMakeup, RulesTable>():
+            case VerdictGoesOnTrajectory<TrajectoryMakeup, RulesTable>():
             case EventJoinsMission<TrajectoryMakeup, RulesTable>():
             case EventNotAdmittedRead<TrajectoryMakeup, RulesTable>():
             case NotADecision<TrajectoryMakeup, RulesTable>():
@@ -1632,6 +1613,7 @@ Future<void> runFlightDirectorService({
               trajectory,
             TrajectoryStarts<TrajectoryMakeup, RulesTable>() ||
             EventGoesOnTrajectory<TrajectoryMakeup, RulesTable>() ||
+            VerdictGoesOnTrajectory<TrajectoryMakeup, RulesTable>() ||
             EventJoinsMission<TrajectoryMakeup, RulesTable>() ||
             EventNotAdmittedRead<TrajectoryMakeup, RulesTable>() ||
             MissionEndedRead<TrajectoryMakeup, RulesTable>() ||
@@ -1669,9 +1651,19 @@ Future<void> runFlightDirectorService({
           final proposal = EntryId.parse(parsed.proposal.hex)!; // same digest
           proposalOfChainEntry[id] = proposal;
           if (!answered.contains(proposal) && !taken.contains(proposal)) {
-            decidedUnanswered[proposal] = _openDecision(id, parsed.head, body);
+            decidedUnanswered[proposal] = _openDecision(
+              id,
+              parsed.head,
+              body,
+              modelDrivers: modelDriversByAccount.values,
+            );
           }
-          if (_builtFileRun(parsed.head, body) case final run?) {
+          if (_builtFileRun(
+                parsed.head,
+                body,
+                modelDrivers: modelDriversByAccount.values,
+              )
+              case final run?) {
             builtFileRunOf[proposal] = run;
           }
 
@@ -1772,11 +1764,12 @@ Future<void> runFlightDirectorService({
               :final why,
             ):
               final line =
-                  '${id.hex}: call-settings-chosen entry unreadable: $why';
+                  '${id.hex}: call-settings-chosen entry unreadable: ${why.message}';
               say(line);
               await writeLogbookEntry(line);
             case TrajectoryStarts<TrajectoryMakeup, RulesTable>():
             case EventGoesOnTrajectory<TrajectoryMakeup, RulesTable>():
+            case VerdictGoesOnTrajectory<TrajectoryMakeup, RulesTable>():
             case EventJoinsMission<TrajectoryMakeup, RulesTable>():
             case EventNotAdmittedRead<TrajectoryMakeup, RulesTable>():
             case NotADecision<TrajectoryMakeup, RulesTable>():

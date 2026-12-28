@@ -5,10 +5,8 @@
 /// A connector's acting half is named for what it does, so a package
 /// ending in `_posting` is one.
 ///
-/// `bin/flight_director_service.dart` is the one place that wires them:
-/// it hands `is_teams_posting`'s `TeamsPostRequests` to
-/// `runFlightDirectorService`'s `webAddressPosts`, which ties only the binary's
-/// tag to the connector's.
+/// `bin/` imports none either: a connector draws its posts in its own program,
+/// and reaches the flight director only through the logbook.
 library;
 
 import 'dart:io';
@@ -39,12 +37,8 @@ Iterable<StringLiteral> _directiveUris(String source) sync* {
 /// Whether [packageName] is a connector's acting half: ends in `_posting`.
 bool _isPostingPackage(String packageName) => packageName.endsWith('_posting');
 
-/// The posting packages bin/ wires, and nothing else imports.
-const _postingWiredByBin = {'is_teams_posting'};
-
 void main() {
-  test('pubspec.yaml names no *_posting dependency beyond those bin/ '
-      'wires', () {
+  test('pubspec.yaml names no *_posting dependency', () {
     // cast-ok: pubspec.yaml's own top level is always a map.
     final pubspec =
         loadYaml(File('pubspec.yaml').readAsStringSync()) as YamlMap;
@@ -53,20 +47,10 @@ void main() {
         if (pubspec[section] case final YamlMap deps)
           ...deps.keys.cast<String>(),
     ];
-    final violations = names.where(
-      (name) => _isPostingPackage(name) && !_postingWiredByBin.contains(name),
-    );
-    expect(
-      violations,
-      isEmpty,
-      reason:
-          'the flight director depends on no posting package beyond '
-          '$_postingWiredByBin',
-    );
+    expect(names.where(_isPostingPackage), isEmpty);
   });
 
-  test('no Dart file under lib/ imports a *_posting package, and bin/ '
-      'imports none beyond those it wires', () {
+  test('no Dart file under lib/ or bin/ imports a *_posting package', () {
     final violations = <String>[];
     for (final dir in ['lib', 'bin']) {
       if (!Directory(dir).existsSync()) continue;
@@ -82,10 +66,6 @@ void main() {
               !_isPostingPackage(uri.pathSegments.first)) {
             continue;
           }
-          if (dir == 'bin' &&
-              _postingWiredByBin.contains(uri.pathSegments.first)) {
-            continue;
-          }
           violations.add('${file.path}: $target');
         }
       }
@@ -93,14 +73,14 @@ void main() {
     expect(violations, isEmpty);
   });
 
-  test('is_logbook, the logbook service the tests start, is a dev '
+  test('is_logbook_service, the logbook service the tests start, is a dev '
       'dependency only, and nothing under lib/ or bin/ imports it', () {
     // cast-ok: pubspec.yaml's own top level is always a map.
     final pubspec =
         loadYaml(File('pubspec.yaml').readAsStringSync()) as YamlMap;
     final dependencies = pubspec['dependencies'];
     expect(
-      dependencies is YamlMap && dependencies.containsKey('is_logbook'),
+      dependencies is YamlMap && dependencies.containsKey('is_logbook_service'),
       isFalse,
       reason:
           'the flight director reaches the logbook through '
@@ -118,7 +98,7 @@ void main() {
           if (target == null) continue;
           final uri = Uri.parse(target);
           if (uri.scheme == 'package' &&
-              uri.pathSegments.first == 'is_logbook') {
+              uri.pathSegments.first == 'is_logbook_service') {
             violations.add('${file.path}: $target');
           }
         }

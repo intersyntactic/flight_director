@@ -16,20 +16,21 @@ import 'package:is_content_id/is_content_id.dart' show ObjectId;
 import 'package:is_driver_unit_take_loop/is_driver_unit_take_loop.dart'
     show UnitRun;
 import 'package:is_conversation_vocabulary/is_conversation_vocabulary.dart'
-    show PostContent, PostEndpoint, PostText, PostsUnderWebAddress;
+    show PostContent, PostText;
 import 'package:is_flight_director_service/is_flight_director_service.dart';
 import 'package:is_flight_director_deciding/is_flight_director_deciding.dart';
 import 'package:is_flight_director_entries/is_flight_director_entries.dart';
 import 'package:is_flight_rules/is_flight_rules.dart';
 import 'package:is_file_request_vocabulary/is_file_request_vocabulary.dart'
     hide ServiceResult;
+import 'package:is_media_type/is_media_type.dart' show MediaType;
 import 'package:is_model_vocabulary/is_model_vocabulary.dart';
 import 'package:is_program_request_vocabulary/is_program_request_vocabulary.dart';
 import 'package:is_relative_path_vocabulary/is_relative_path_vocabulary.dart';
 import 'package:is_trajectory_os_user_vocabulary/is_trajectory_os_user_vocabulary.dart';
 import 'package:is_web_request_vocabulary/is_web_request_vocabulary.dart';
 import 'package:is_node_vocabulary/is_node_vocabulary.dart'
-    show DecidedBy, PersonAccounts, RuleName, TrajectoryId;
+    show ActorId, DecidedBy, PersonAccounts, PersonName, RuleName, TrajectoryId;
 import 'package:is_account_vocabulary/is_account_vocabulary.dart' show Account;
 import 'package:is_web_address_vocabulary/is_web_address_vocabulary.dart'
     show AddressPrefix, Origin, PathPrefix, WebPath;
@@ -53,21 +54,16 @@ final _runA = UnitRun.parse('a' * 32)!;
 final _runB = UnitRun.parse('b' * 32)!;
 
 /// A [GrantsReaches] that has read [_trajectory]'s admission, with
-/// [makeup] and [postEndpoint], as `runFlightDirectorService`'s
+/// [makeup], as `runFlightDirectorService`'s
 /// `onTrajectoryStarted` notes it, and [version] when given, as
 /// `onRulesVersion` notes it.
-GrantsReaches _grants({
-  TrajectoryMakeup? makeup,
-  RulesVersion? version,
-  PostEndpoint? postEndpoint,
-}) {
+GrantsReaches _grants({TrajectoryMakeup? makeup, RulesVersion? version}) {
   final grants = GrantsReaches(agency: testAgency);
   grants.noteTrajectoryStart(
     _trajectory,
     at: null,
     makeup: makeup ?? _makeup(),
     admission: _admission,
-    postEndpoint: postEndpoint,
   );
   if (version != null) grants.noteRulesVersion(version);
   return grants;
@@ -89,7 +85,9 @@ RulesVersion _rulesVersion({
   RulesTable.of(
     startingModel: startingModel ?? _startingModel,
     askWhetherToGoOn: AskWhetherToGoOnText.parse('Keep going? {rounds}')!,
-    people: PersonAccounts.of(const {}),
+    people: PersonAccounts.of({
+      _hart: {ActorId.parse('teams:t/hart')!},
+    }),
     rules: rules,
   )!,
 );
@@ -100,17 +98,48 @@ RuleName _rule(String name) => RuleName.parse(name)!;
 AllowedByRow _byRow(String name) =>
     AllowedByRow(_rule(name), rules: _rulesEntry);
 
-MayFetch _fetchRow(String name, GrantToFetch grant) =>
-    MayFetch(name: _rule(name), where: const Anywhere(), grant: grant);
+MayFetch _fetchRow(
+  String name,
+  GrantToFetch grant, {
+  NeedsFirst needsFirst = const NeedsNothingFirst(),
+}) => MayFetch(
+  name: _rule(name),
+  where: const Anywhere(),
+  needsFirst: needsFirst,
+  grant: grant,
+);
 
 const _keepsWholeBody = KeepsWholeBody();
 
-MayMakeWebRequests _webRequestsRow(String name, GrantToMakeWebRequests grant) =>
-    MayMakeWebRequests(
-      name: _rule(name),
-      where: const Anywhere(),
-      grant: grant,
-    );
+MayMakeWebRequests _webRequestsRow(
+  String name,
+  GrantToMakeWebRequests grant, {
+  NeedsFirst needsFirst = const NeedsNothingFirst(),
+}) => MayMakeWebRequests(
+  name: _rule(name),
+  where: const Anywhere(),
+  needsFirst: needsFirst,
+  grant: grant,
+);
+
+/// The person who may okay a [_needsHartsOkay] row.
+final _hart = PersonName.parse('hart')!;
+
+final _needsHartsOkay = NeedsOkayFrom(
+  Person(_hart),
+  answerWithin: AnswerWithin.ofSeconds(60)!,
+);
+
+/// Refused because its row needs an okay, which nothing can ask for yet.
+final _refusedForAnOkay = isA<Refuse>().having(
+  (r) => r.reason,
+  'reason',
+  isA<RefusedByRules>().having(
+    (r) => r.why,
+    'why',
+    contains("a person's okay"),
+  ),
+);
 
 GrantToMakeWebRequests _grantRequestsTo(Origin origin, String prefix) =>
     GrantToMakeWebRequests(
@@ -169,6 +198,23 @@ final _refusedNoRowCovers = isA<Refuse>().having(
 
 void main() {
   group('GrantsReaches.onWebRequests', () {
+    test("refuses a web request whose row needs a person's okay", () {
+      expect(
+        _grants(
+          version: _rulesVersion(
+            rules: [
+              _webRequestsRow(
+                'things',
+                _grantRequestsTo(_site, '/v1/things/'),
+                needsFirst: _needsHartsOkay,
+              ),
+            ],
+          ),
+        ).onWebRequests(_trajectory, _makes([_postTo(_site, '/v1/things/a')])),
+        _refusedForAnOkay,
+      );
+    });
+
     test('grants each request under the row that covers it', () {
       final grants = _grants(
         version: _rulesVersion(
@@ -262,151 +308,43 @@ void main() {
     });
   });
 
-  group('GrantsReaches.onWebRequests under ToTrajectoryConversation', () {
-    RulesVersion version() => _rulesVersion(
-      rules: [
-        _webRequestsRow(
-          'own-endpoint',
-          GrantToMakeWebRequests(
-            ToTrajectoryConversation.of([_site])!,
-            GoesAsAccount(_account),
-            keeps: _keepsWholeBody,
-          ),
-        ),
-      ],
-    );
-    final endpoint = PostsUnderWebAddress(
-      AddressPrefix.of(_site, PathPrefix.parse('/post/')!),
-    );
-
-    test("grants a request under the trajectory's own post endpoint", () {
-      final grants = _grants(version: version(), postEndpoint: endpoint);
-      final requests = [_postTo(_site, '/post/abc')];
-      expect(
-        _grantedBy(
-          grants.onWebRequests(_trajectory, _makes(requests)),
-          requests,
-        ),
-        // The endpoint's own prefix, not the row's whole origin.
-        [(by: _byRow('own-endpoint'), rule: _staysUnder(_site, '/post/'))],
-      );
-    });
-
-    test('refuses when the trajectory has no post endpoint', () {
-      final grants = _grants(version: version());
-      expect(
-        grants.onWebRequests(
-          _trajectory,
-          _makes([_postTo(_site, '/post/abc')]),
-        ),
-        _refusedNoRowCovers,
-      );
-    });
-
-    ProposedRequest send(ChangingMethod method) =>
-        ProposedRequest.changeWithNoBody(
-          _site,
-          method: method,
-          path: WebPath.parse('/post/abc')!,
-          account: _account,
-        );
-
-    test('grants a POST and a PUT (a card update) to its own conversation, '
-        'and refuses a DELETE and a PATCH there', () {
-      final grants = _grants(version: version(), postEndpoint: endpoint);
-      for (final method in [ChangingMethod.post, ChangingMethod.put]) {
-        expect(
-          grants.onWebRequests(_trajectory, _makes([send(method)])),
-          isA<GrantWebRequests>(),
-          reason: '$method',
-        );
-      }
-      for (final method in [ChangingMethod.delete, ChangingMethod.patch]) {
-        expect(
-          grants.onWebRequests(_trajectory, _makes([send(method)])),
-          _refusedNoRowCovers,
-          reason: '$method',
-        );
-      }
-    });
-
-    test('refuses the whole reach when one of its requests is a DELETE', () {
-      final grants = _grants(version: version(), postEndpoint: endpoint);
-      expect(
-        grants.onWebRequests(
-          _trajectory,
-          _makes([send(ChangingMethod.post), send(ChangingMethod.delete)]),
-        ),
-        _refusedNoRowCovers,
-      );
-    });
-
-    test("refuses a path outside the post endpoint's prefix", () {
-      final grants = _grants(version: version(), postEndpoint: endpoint);
-      expect(
-        grants.onWebRequests(
-          _trajectory,
-          _makes([_postTo(_site, '/elsewhere/abc')]),
-        ),
-        _refusedNoRowCovers,
-      );
-    });
-  });
-
-  group('GrantsReaches.onPost', () {
+  test('GrantsReaches.onPost refuses every post, since none can be drawn '
+      'yet', () {
     final post = PostAction(PostContent(text: PostText.parse('hi')!));
-    final endpoint = PostsUnderWebAddress(
-      AddressPrefix.of(_site, PathPrefix.parse('/post/')!),
+    expect(
+      _grants(version: _rulesVersion()).onPost(_trajectory, post),
+      isA<Refuse>().having(
+        (r) => r.reason.why,
+        'why',
+        'no post can be drawn yet',
+      ),
     );
-    RulesVersion version() => _rulesVersion(
-      rules: [
-        _webRequestsRow(
-          'own-endpoint',
-          GrantToMakeWebRequests(
-            ToTrajectoryConversation.of([_site])!,
-            GoesAsAccount(_account),
-            keeps: _keepsWholeBody,
-          ),
-        ),
-      ],
-    );
-
-    test("grants the post as the row's account, under that row", () {
-      final grants = _grants(version: version(), postEndpoint: endpoint);
-      expect(
-        grants.onPost(_trajectory, post),
-        isA<GrantPost>()
-            .having((g) => g.account, 'account', _account)
-            .having((g) => g.by, 'by', _byRow('own-endpoint')),
-      );
-    });
-
-    test('refuses when the trajectory has no post endpoint', () {
-      final grants = _grants(version: version());
-      expect(
-        grants.onPost(_trajectory, post),
-        isA<Refuse>().having(
-          (r) => r.reason.why,
-          'why',
-          'no post endpoint for this trajectory',
-        ),
-      );
-    });
-
-    test("refuses when no row grants the endpoint's origin", () {
-      final grants = _grants(version: _rulesVersion(), postEndpoint: endpoint);
-      expect(
-        grants.onPost(_trajectory, post),
-        isA<Refuse>().having(
-          (r) => r.reason.why,
-          'why',
-          'no account to post as',
-        ),
-      );
-    });
   });
 
   group('GrantsReaches.onFetch', () {
+    test("refuses a fetch whose row needs a person's okay", () {
+      expect(
+        _grants(
+          version: _rulesVersion(
+            rules: [
+              _fetchRow(
+                'docs',
+                GrantToFetch(
+                  FromAddressesUnder(
+                    AddressPrefix.of(_site, PathPrefix.parse('/docs/')!),
+                  ),
+                  GoesAsAccount(_account),
+                  keeps: _keepsWholeBody,
+                ),
+                needsFirst: _needsHartsOkay,
+              ),
+            ],
+          ),
+        ).onFetch(_trajectory, _fetch(_site, '/docs/a')),
+        _refusedForAnOkay,
+      );
+    });
+
     test('grants a fetch under the row that covers its path', () {
       final grants = _grants(
         version: _rulesVersion(
@@ -526,6 +464,23 @@ void main() {
       );
     });
 
+    test("refuses a fetch to a file whose row needs a person's okay", () {
+      expect(
+        _grants(
+          version: _rulesVersion(
+            rules: [
+              _fetchRow(
+                'save-doc',
+                fileGrant(savesToFile: saves),
+                needsFirst: _needsHartsOkay,
+              ),
+            ],
+          ),
+        ).onFetch(_trajectory, toFile(docPath)),
+        _refusedForAnOkay,
+      );
+    });
+
     test("refuses a fetch to a file outside the row's pattern", () {
       expect(
         _grants(
@@ -546,23 +501,26 @@ void main() {
     final keepsId = KeepsJsonFields(
       JsonFieldsToKeep.of({JsonFieldName.parse('id')!: const KeptScalar()})!,
     );
-    final createRow = MayCreateFromBuiltFile(
-      name: _rule('create-doc'),
-      where: const Anywhere(),
-      grant: GrantToCreateFromBuiltFile.of(
-        origin: _site,
-        patterns: [
-          PathPattern.parse('/v1.0/drives/D/items/F:/{name}:/content')!,
-        ],
-        account: _account,
-        sendsBuiltFile: cap,
-        keeps: keepsId,
-        refusesOverwriteBy: RefusesOverwriteBy.of(
-          QueryOptionName.parse('@microsoft.graph.conflictBehavior')!,
-          'fail',
-        )!,
-      )!,
-    );
+    MayCreateFromBuiltFile createRowThat(NeedsFirst needsFirst) =>
+        MayCreateFromBuiltFile(
+          name: _rule('create-doc'),
+          where: const Anywhere(),
+          needsFirst: needsFirst,
+          grant: GrantToCreateFromBuiltFile.of(
+            origin: _site,
+            patterns: [
+              PathPattern.parse('/v1.0/drives/D/items/F:/{name}:/content')!,
+            ],
+            account: _account,
+            sendsBuiltFile: cap,
+            keeps: keepsId,
+            refusesOverwriteBy: RefusesOverwriteBy(
+              QueryOptionName.parse('@microsoft.graph.conflictBehavior')!,
+              QueryOptionWord.parse('fail')!,
+            ),
+          )!,
+        );
+    final createRow = createRowThat(const NeedsNothingFirst());
     const inFolder = '/v1.0/drives/D/items/F:/a.docx:/content';
     const failing = '?%40microsoft.graph.conflictBehavior=fail';
     final file = BuiltFile(ObjectId.of(Uint8List.fromList([1, 2, 3])), docx);
@@ -647,6 +605,16 @@ void main() {
           reason: other,
         );
       }
+    });
+
+    test("refuses a send whose row needs a person's okay", () {
+      expect(
+        ruled(
+          sending('$inFolder$failing'),
+          rules: [createRowThat(_needsHartsOkay)],
+        ),
+        _refusedForAnOkay,
+      );
     });
 
     test("a granted send relies on the outcome that built its file", () {
@@ -800,9 +768,11 @@ void main() {
       List<WholeNumberFlag> flags = const [],
       StdoutRoute stdout = const StdoutToOutcome(),
       RunTimeLimit? timeLimit,
+      NeedsFirst needsFirst = const NeedsNothingFirst(),
     }) => MayRunProgram(
       name: _rule('run-${program.value.replaceAll('_', '-')}'),
       where: const Anywhere(),
+      needsFirst: needsFirst,
       grant: GrantToRunProgram.of(
         program: program,
         stdin: stdin,
@@ -820,6 +790,19 @@ void main() {
       expect(
         grants.onRun(_trajectory, suitNumbered(1), runningDrawing),
         isA<Refuse>().having((r) => r.reason, 'reason', isA<NoRulesEntry>()),
+      );
+    });
+
+    test("refuses a run whose row needs a person's okay", () {
+      final grants = _grants(
+        makeup: _makeup(programsItMayRun: [drawing]),
+        version: _rulesVersion(
+          rules: [runRow(drawing, needsFirst: _needsHartsOkay)],
+        ),
+      )..noteProgramDriverServing(_suit1Driver, _runA, folder);
+      expect(
+        grants.onRun(_trajectory, suitNumbered(1), runningDrawing),
+        _refusedForAnOkay,
       );
     });
 

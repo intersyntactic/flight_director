@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+- **Breaking:** `FLIGHT_DIRECTOR_MODEL_DRIVER_USERS` is now
+  `FLIGHT_DIRECTOR_MODEL_DRIVER_BY_ACCOUNT_FILE`. The file's contents are
+  unchanged.
+- **Breaking:** `runFlightDirectorService` takes `modelDriversByAccount` in
+  place of `modelDriverOf`: the same drivers a call may go to are the ones
+  its history is read back against. `webAddressPosts` and `pinnedBodyPosts`
+  are gone, with `PinnedBodyPostWriters` and the is_teams_posting
+  dependency.
+- **Breaking:** `onTrajectoryStarted` hands over one `TrajectoryAddress`,
+  which holds the post endpoint, in place of the two apart.
+- Every post is denied until the service asks a connector for its drawing.
+- An action whose rules row needs a person's okay is denied, since the
+  service doesn't ask for one yet.
+- On the r5 vocabularies, among them rules table format v6. A person's
+  verdict on an approval card is read and answers nothing yet.
+
 ## 0.16.1
 
 - On is_flight_rules ^0.33.2.

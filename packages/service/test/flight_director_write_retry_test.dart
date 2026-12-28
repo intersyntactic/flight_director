@@ -84,7 +84,7 @@ final _storedRequest = proposalEntry(
 final TrajectoryOnRecord _record = (
   id: TrajectoryId.startedBy(EntryId.parse(_id('trajectory').hex)!),
   suit: suitNumbered(1),
-  post: null,
+  at: null,
 );
 
 FlightDirectorDecisionOnAction _decided({

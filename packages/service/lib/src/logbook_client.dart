@@ -76,12 +76,13 @@ final class LogbookRefused implements Exception {
       RefusalWithoutDetail.driverLine => RefusalReach.theseBytes,
       RefusalWithoutDetail.notYet ||
       RefusalWithoutDetail.takingDriverProcessAlive => RefusalReach.tooEarly,
-      // Refusals of kinds the flight director never sends: a take, and a
-      // driver-version-expected.
+      // Refusals of kinds the flight director never sends: a take, a
+      // driver-version-expected, and an event-admitted-to-mission.
       RefusalWithoutDetail.expired ||
       RefusalWithoutDetail.takeBody ||
       RefusalWithoutDetail.takeUserNotSender ||
       RefusalWithoutDetail.driverVersionExpectedBody ||
+      RefusalWithoutDetail.eventAdmittedToMissionBody ||
       RefusalWithoutDetail.notOwner ||
       RefusalWithoutDetail.notInTheDriverUnit ||
       RefusalWithoutDetail.wrongVersion ||

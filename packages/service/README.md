@@ -53,12 +53,13 @@ before both is held until they do, or refused once the trajectory closes.
 - A **model call** is checked against the `model-request` and
   `model-request-piece` entries read from the call's own trajectory's chain,
   and no other.
-- A **post** is drawn by the writer for its endpoint's kind:
-  `is_teams_posting`'s for a Teams endpoint. An endpoint no writer claims
-  is denied.
+- A **post** is denied: it is allowed only on its connector's drawing, and
+  the service doesn't ask for one yet.
+- An action whose rules row needs a person's okay is denied: the service
+  doesn't ask a person yet.
 - A **call-settings choice** is judged against the newest rules version,
-  for the trajectory its event was admitted onto (named by the delivery
-  entry and the event's position in it).
+  for the trajectory its event was admitted onto (named by the event's
+  own entry).
 
 ## Sending to the logbook
 
@@ -87,7 +88,7 @@ proposes through the logbook.
 AGENCY=hart \
 FLIGHT_DIRECTOR_LOGBOOK_SOCKET=/run/intersyntactic-logbook/writer.sock \
 FLIGHT_DIRECTOR_LOGBOOK_READ_SOCKET=/run/intersyntactic-logbook/reader.sock \
-FLIGHT_DIRECTOR_MODEL_DRIVER_USERS=/etc/flight-director/model-driver-users.json \
+FLIGHT_DIRECTOR_MODEL_DRIVER_BY_ACCOUNT_FILE=/etc/flight-director/model-driver-by-account.json \
 FLIGHT_DIRECTOR_PROPOSALS_ENABLED=1 \
   dart run bin/flight_director_service.dart
 ```

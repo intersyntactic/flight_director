@@ -7,18 +7,16 @@ import 'package:is_action_vocabulary/is_action_vocabulary.dart'
         RunAction,
         WriteAction;
 import 'package:is_content_id/is_content_id.dart' show ObjectId;
-import 'package:is_conversation_vocabulary/is_conversation_vocabulary.dart'
-    show PostEndpoint;
 import 'package:is_driver_unit_take_loop/is_driver_unit_take_loop.dart'
-    show ModelDriver, UnitRun;
+    show UnitRun;
 import 'package:is_flight_director_deciding/is_flight_director_deciding.dart';
 import 'package:is_flight_director_entries/is_flight_director_entries.dart';
 import 'package:is_flight_rules/is_flight_rules.dart';
-import 'package:is_account_vocabulary/is_account_vocabulary.dart' show Account;
+import 'package:is_media_type/is_media_type.dart' show MediaType;
 import 'package:is_node_vocabulary/is_node_vocabulary.dart'
     show EntryId, TrajectoryId;
 import 'package:is_program_request_vocabulary/is_program_request_vocabulary.dart'
-    show MediaType, ProgramsFolder;
+    show ProgramsFolder;
 import 'package:is_relative_path_vocabulary/is_relative_path_vocabulary.dart'
     show RelativePath;
 import 'package:is_trajectory_os_user_vocabulary/is_trajectory_os_user_vocabulary.dart'
@@ -55,43 +53,30 @@ typedef CallChoiceDecision = ({
 /// Each `onX` method takes the trajectory it decides for, which the call
 /// site binds into each closure it hands `decided`.
 final class GrantsReaches {
-  /// [modelDriversByAccount] is deployment data: which model driver, by its
-  /// own process's OS user, a model call's account goes out through,
-  /// read by `bin/flight_director_service.dart` from
-  /// `FLIGHT_DIRECTOR_MODEL_DRIVER_USERS`.
-  ///
   /// [agency] is the flight director's own: only its program drivers say
   /// where a suit's programs are.
-  GrantsReaches({
-    required this._agency,
-    this._modelDriversByAccount = const {},
-  });
+  GrantsReaches({required this._agency});
 
   final Agency _agency;
-  final Map<Account, ModelDriver> _modelDriversByAccount;
   final _atOf = <TrajectoryId, TrajectoryAddress?>{};
   final _makeupOf = <TrajectoryId, TrajectoryMakeup>{};
   final _admissionOf = <TrajectoryId, EntryId>{};
-  final _postEndpointOf = <TrajectoryId, PostEndpoint?>{};
   final _newestAllowedChoiceOf = <TrajectoryId, CallChoiceDecision>{};
   final _programsServedFor = <Suit, ({UnitRun run, ProgramsFolder folder})>{};
   final _builtFilesOf = <TrajectoryId, Map<(ObjectId, MediaType), EntryId>>{};
   RulesVersion? _rulesVersion;
 
-  /// [trajectory]'s own makeup, the entry that admitted it, its post
-  /// endpoint, and its conversation address, read from the admitted entry
-  /// that started it.
+  /// [trajectory]'s own makeup, the entry that admitted it, and where its
+  /// conversation is, read from the admitted entry that started it.
   void noteTrajectoryStart(
     TrajectoryId trajectory, {
     required TrajectoryAddress? at,
     required TrajectoryMakeup makeup,
     required EntryId admission,
-    required PostEndpoint? postEndpoint,
   }) {
     _atOf[trajectory] = at;
     _makeupOf[trajectory] = makeup;
     _admissionOf[trajectory] = admission;
-    _postEndpointOf[trajectory] = postEndpoint;
   }
 
   void noteRulesVersion(RulesVersion? version) {
@@ -138,9 +123,6 @@ final class GrantsReaches {
     }
   }
 
-  ModelDriver? modelDriverOf(Account account) =>
-      _modelDriversByAccount[account];
-
   ReadRuling onRead(TrajectoryId trajectory, RelativePath path) =>
       const Refuse(RefusedByRules('no file driver on this machine'));
 
@@ -157,13 +139,18 @@ final class GrantsReaches {
     }
     final rulesVersion = _rulesVersion;
     if (rulesVersion == null) return const Refuse(NoRulesEntry());
-    final grant = rulesVersion.runGrantFor(
+    final RunGrant grant;
+    switch (rulesVersion.runGrantFor(
       action.program,
       action.args,
       at: _atOf[trajectory],
-    );
-    if (grant == null) {
-      return Refuse(NoRowCovers(rules: rulesVersion.entry));
+    )) {
+      case null:
+        return Refuse(NoRowCovers(rules: rulesVersion.entry));
+      case GrantedOnceOkayed():
+        return _needsAnOkay;
+      case GrantedNow(grant: final now):
+        grant = now;
     }
     final folder = _programsServedFor[suit]?.folder;
     if (folder == null) {
@@ -188,7 +175,6 @@ final class GrantsReaches {
     final rulesVersion => _grantEachWebRequest(
       rulesVersion,
       action.requests.requests,
-      postEndpoint: _postEndpointOf[trajectory],
       at: _atOf[trajectory],
       builtFiles: _builtFilesOf[trajectory] ?? const {},
     ),
@@ -222,16 +208,18 @@ final class GrantsReaches {
     ),
   };
 
+  /// Refused: a post is allowed on its connector's drawing, and nothing
+  /// asks for one yet.
   PostRuling onPost(TrajectoryId trajectory, PostAction action) =>
-      switch (_rulesVersion) {
-        null => const Refuse(NoRulesEntry()),
-        final rulesVersion => _grantPostAccount(
-          rulesVersion,
-          _postEndpointOf[trajectory],
-          at: _atOf[trajectory],
-        ),
-      };
+      const Refuse(RefusedByRules('no post can be drawn yet'));
 }
+
+/// The refusal of an action whose row needs a person's okay. It isn't
+/// [WaitsOnPerson], which tells the loop to propose again once it has one,
+/// since nothing can ask a person for it yet.
+const _needsAnOkay = Refuse(
+  RefusedByRules("it needs a person's okay, which can't be asked for yet"),
+);
 
 /// What [request] goes as: the account it names, or nobody. A proposal
 /// can't name a pool's leased bot.
@@ -243,7 +231,6 @@ GoesAs _goesAs(ProposedRequest request) => switch (request.account) {
 WebRequestsRuling _grantEachWebRequest(
   RulesVersion rulesVersion,
   List<ProposedRequest> requests, {
-  required PostEndpoint? postEndpoint,
   required TrajectoryAddress? at,
   required Map<(ObjectId, MediaType), EntryId> builtFiles,
 }) {
@@ -268,14 +255,21 @@ WebRequestsRuling _grantEachWebRequest(
     // A built file is looked up only among the rows that create from one,
     // which answer no other request.
     if (request.body case final BuiltFile file) {
-      final grant = rulesVersion.createFromBuiltFileGrantFor(
+      final CreateFromBuiltFileGrant grant;
+      switch (rulesVersion.createFromBuiltFileGrantFor(
         request.origin,
         request.path,
         method: method,
-        pooled: const {},
         at: at,
-      );
-      if (grant == null || request.account != grant.account) {
+      )) {
+        case null:
+          return Refuse(NoRowCovers(rules: rulesVersion.entry));
+        case GrantedOnceOkayed():
+          return _needsAnOkay;
+        case GrantedNow(grant: final now):
+          grant = now;
+      }
+      if (request.account != grant.account) {
         return Refuse(NoRowCovers(rules: rulesVersion.entry));
       }
       final outcome = _builtOutcomeOf(file, builtFiles);
@@ -296,17 +290,20 @@ WebRequestsRuling _grantEachWebRequest(
       );
       continue;
     }
-    final grant = rulesVersion.webRequestsGrantForMethod(
+    final WebRequestGrant grant;
+    switch (rulesVersion.webRequestsGrantForMethod(
       request.origin,
       request.path,
       _goesAs(request),
       method: method,
-      pooled: const {},
-      postEndpoint: postEndpoint,
       at: at,
-    );
-    if (grant == null) {
-      return Refuse(NoRowCovers(rules: rulesVersion.entry));
+    )) {
+      case null:
+        return Refuse(NoRowCovers(rules: rulesVersion.entry));
+      case GrantedOnceOkayed():
+        return _needsAnOkay;
+      case GrantedNow(grant: final now):
+        grant = now;
     }
     ruledFor[request] = (
       rule: grant.redirects,
@@ -333,33 +330,6 @@ EntryId? _builtOutcomeOf(
   final type => builtFiles[(file.sha256, type)],
 };
 
-/// The account a post to [postEndpoint] goes as. A row that posts as a
-/// pool's leased bot is refused: nothing records leases yet, so no
-/// trajectory holds one.
-PostRuling _grantPostAccount(
-  RulesVersion rulesVersion,
-  PostEndpoint? postEndpoint, {
-  required TrajectoryAddress? at,
-}) {
-  if (postEndpoint == null) {
-    return const Refuse(RefusedByRules('no post endpoint for this trajectory'));
-  }
-  return switch (rulesVersion.postGrantFor(
-    postEndpoint: postEndpoint,
-    leasedNow: const {},
-    pooled: const {},
-    at: at,
-  )) {
-    null => const Refuse(RefusedByRules('no account to post as')),
-    (goesAs: GoesAsBotLeasedFrom(), row: _, version: _, account: _, to: _) =>
-      const Refuse(RefusedByRules('no bot lease to post as')),
-    (:final account, :final row, :final version, goesAs: _, to: _) => GrantPost(
-      account: account,
-      by: AllowedByRow(row, rules: version),
-    ),
-  };
-}
-
 /// The lookups are given [fetch]'s own resolved path, the one the grant
 /// binds and the driver sends, so what is checked is what goes out.
 FetchRuling _grantFetch(
@@ -372,16 +342,18 @@ FetchRuling _grantFetch(
         fetch.origin,
         fetch.path,
         _goesAs(fetch),
-        pooled: const {},
         at: at,
       )) {
         null => Refuse(NoRowCovers(rules: rulesVersion.entry)),
-        (
-          :final row,
-          version: _,
-          :final redirects,
-          redirectRows: _,
-          :final saves,
+        GrantedOnceOkayed() => _needsAnOkay,
+        GrantedNow(
+          grant: (
+            :final row,
+            version: _,
+            :final redirects,
+            redirectRows: _,
+            :final saves,
+          ),
         ) =>
           GrantFetchSavingToFile(
             rule: redirects,
@@ -398,11 +370,19 @@ FetchRuling _grantPlainFetch(
   fetch.origin,
   fetch.path,
   _goesAs(fetch),
-  pooled: const {},
   at: at,
 )) {
   null => Refuse(NoRowCovers(rules: rulesVersion.entry)),
-  (:final row, version: _, :final redirects, redirectRows: _, :final keeps) =>
+  GrantedOnceOkayed() => _needsAnOkay,
+  GrantedNow(
+    grant: (
+      :final row,
+      version: _,
+      :final redirects,
+      redirectRows: _,
+      :final keeps,
+    ),
+  ) =>
     GrantFetch(
       rule: redirects,
       keeps: keeps,

@@ -20,15 +20,16 @@ import 'package:is_conversation_vocabulary/is_conversation_vocabulary.dart'
     show
         AddressInExternalSystem,
         ConversationKind,
+        PinName,
+        PlatformName,
         PostEndpoint,
-        PostsUnderWebAddress,
         ReceivedText,
         SourceMessageId,
         UserSaid;
 import 'package:is_deck_chief_entries/is_deck_chief_entries.dart'
     show UsersAssignedToTrajectory;
 import 'package:is_docking_station_entries/is_docking_station_entries.dart'
-    show DeliveryItem, SaidStartsTrajectory, StartsMission, encodeDecision;
+    show SaidStartsTrajectory, StartsMission, encodeDecision;
 import 'package:is_logbook_client/is_logbook_client.dart' show Entry;
 import 'package:is_logbook_vocabulary/is_logbook_vocabulary.dart' show Kind;
 import 'package:is_node_vocabulary/is_node_vocabulary.dart'
@@ -39,8 +40,6 @@ import 'package:is_relayed_event_vocabulary/is_relayed_event_vocabulary.dart'
     show EventKey, MessageSaid, WhetherForTheAgent, WhetherSaidByAPerson;
 import 'package:is_trajectory_os_user_vocabulary/is_trajectory_os_user_vocabulary.dart'
     show Agency, NumberedLoopUser, NumberedSuit;
-import 'package:is_web_address_vocabulary/is_web_address_vocabulary.dart'
-    show AddressPrefix, Origin, PathPrefix;
 import 'package:is_web_request_vocabulary/is_web_request_vocabulary.dart'
     show BuiltFile, RequestBody, TextRequestBody;
 
@@ -83,10 +82,11 @@ Map<String, Object?> rulesTableJson({
   List<Object?> rules = const [],
   Map<String, Object?> people = const {},
 }) => {
-  'format': 'v5',
+  'format': 'v6',
   'askWhetherToGoOn': 'We have gone {rounds} rounds. Keep going?',
   'startingModel': {'account': 'nick-claude-team', 'model': 'claude-opus-5-5'},
   'people': people,
+  'postShapes': <String, Object?>{},
   'rules': rules,
 };
 
@@ -124,27 +124,25 @@ const Map<String, Object?> pandocRunToolJson = {
   'steps': ['propose', 'run', 'pandoc', '-'],
 };
 
+/// The pin that holds the conversation a post goes to.
+final conversationPin = PinName.parse('conversation')!;
+
 /// Where the tests' Teams conversation takes posts.
-final teamsPostEndpoint = PostsUnderWebAddress(
-  AddressPrefix.of(
-    Origin.parse('https://smba.trafficmanager.net')!,
-    PathPrefix.parse('/amer/v3/conversations/19:x/activities/')!,
-  ),
-);
+final teamsPostEndpoint = PostEndpoint.of(PlatformName.parse('teams')!, {
+  conversationPin: '19:x',
+})!;
 
 /// The docking station's admission of a message that starts a mission and
-/// a trajectory: the [position]th event of the delivery [delivery] names,
-/// with [makeup] and posts going to [postEndpoint]. The trajectory and the
+/// a trajectory: the event the delivery [delivery] names, with [makeup] and posts going to [postEndpoint]. The trajectory and the
 /// mission are named by the entry.
-({Entry entry, TrajectoryId trajectory, MissionId mission, DeliveryItem event})
+({Entry entry, TrajectoryId trajectory, MissionId mission, ObjectId event})
 admittedStartingTrajectory({
   String delivery = 'fake delivery',
-  int position = 0,
   JsonObject? makeup,
   PostEndpoint? postEndpoint,
   String address = 'teams:19:x;messageid=1',
 }) {
-  final event = DeliveryItem(ObjectId.of(utf8.encode(delivery)), position);
+  final event = ObjectId.of(utf8.encode(delivery));
   final (kind, body) = encodeDecision(
     SaidStartsTrajectory(
       event,
@@ -154,7 +152,7 @@ admittedStartingTrajectory({
         containingAddress: AddressInExternalSystem.parse('teams:19:x')!,
         addressedTo: ActorId.parse('teams:t/bot:app')!,
         postEndpoint: postEndpoint,
-        key: EventKey.parse('message:${position + 1}')!,
+        key: EventKey.parse('message:1')!,
         node: UserSaid(
           author: ActorId.parse('teams:t/p')!,
           source: SourceMessageId.parse('19:x;messageid=1|1')!,

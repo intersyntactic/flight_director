@@ -1,4 +1,4 @@
-/// Runs a real `is_logbook:service` in-process, the way `is_logbook_client`'s
+/// Runs a real `is_logbook_service` in-process, the way `is_logbook_client`'s
 /// own tests do: a real [LogbookService] over real Unix sockets, matching
 /// a8's ask (test the new wire protocol against the real thing, not a
 /// reimplementation of it) without needing real OS accounts for whatever
@@ -9,8 +9,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:is_logbook/is_logbook.dart';
-import 'package:is_logbook/service.dart';
+import 'package:is_logbook_service/is_logbook_service.dart';
 import 'package:is_logbook_vocabulary/is_logbook_vocabulary.dart' show UserId;
 
 /// A running [LogbookService], writing into its own temp directory.
@@ -36,11 +35,6 @@ final class LogbookServiceHarness {
 
   final LogbookService _service;
   final Directory _dir;
-
-  /// The [Logbook] the service itself has open — for a test that wants to
-  /// read it directly (`check()`, say), since a second [Logbook.open] on
-  /// the same directory, in the same process, is refused.
-  Logbook get logbook => _service.logbook;
 
   /// Starts the service, granting this process's own user [kinds] to send
   /// and read back, and a read socket too when [withReadSocket]. [uidOf]
@@ -70,11 +64,10 @@ final class LogbookServiceHarness {
         ? '${dir.path}/logbook-read.sock'
         : null;
 
-    // Logbook.open opens only a folder that is already there.
+    // The service opens only a folder that is already there.
     final journalDir = Directory('${dir.path}/logbook')..createSync();
-    final logbook = Logbook.open(journalDir)!;
     final service = await LogbookService.start(
-      logbook,
+      journalDir,
       senders,
       File(socketPath),
       readSocket: readSocketPath == null ? null : File(readSocketPath),

@@ -6,8 +6,6 @@ library;
 
 import 'dart:async';
 
-import 'package:is_conversation_vocabulary/is_conversation_vocabulary.dart'
-    show PostsWithPinnedBodyFields, WritesPinnedBodyPostRequests;
 import 'package:is_flight_director_deciding/is_flight_director_deciding.dart'
     show ProposalToDecide;
 import 'package:is_flight_director_entries/is_flight_director_entries.dart'
@@ -16,8 +14,6 @@ import 'package:is_node_vocabulary/is_node_vocabulary.dart' show TrajectoryId;
 import 'package:is_outcome_vocabulary/is_outcome_vocabulary.dart';
 import 'package:is_trajectory_os_user_vocabulary/is_trajectory_os_user_vocabulary.dart'
     show Suit;
-import 'package:is_web_address_vocabulary/is_web_address_vocabulary.dart'
-    show Origin, WebPath;
 
 import 'flight_director.dart' show DecisionKept, DecisionWrite, DenyKept;
 
@@ -114,36 +110,4 @@ final class Trajectory {
     }
     return written;
   }
-}
-
-/// [writers], each claiming the addresses it writes posts to, so the
-/// flight director can pick the one writer for a [PostsWithPinnedBodyFields]
-/// endpoint by its origin and path — several services can share this
-/// endpoint kind (Slack's and WhatsApp's both pin fields in the body,
-/// never the address).
-final class PinnedBodyPostWriters {
-  const PinnedBodyPostWriters._(this._byAddress);
-
-  final Map<({Origin origin, WebPath path}), WritesPinnedBodyPostRequests>
-  _byAddress;
-
-  /// [writers] indexed by address; null when two name the same one, since
-  /// the flight director then has no way to pick between them.
-  static PinnedBodyPostWriters? of(
-    Iterable<WritesPinnedBodyPostRequests> writers,
-  ) {
-    final byAddress =
-        <({Origin origin, WebPath path}), WritesPinnedBodyPostRequests>{};
-    for (final writer in writers) {
-      for (final address in writer.addresses) {
-        if (byAddress.containsKey(address)) return null;
-        byAddress[address] = writer;
-      }
-    }
-    return PinnedBodyPostWriters._(byAddress);
-  }
-
-  /// The writer for [to], when one claims its address; null otherwise.
-  WritesPinnedBodyPostRequests? writerFor(PostsWithPinnedBodyFields to) =>
-      _byAddress[(origin: to.origin, path: to.path)];
 }

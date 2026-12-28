@@ -15,22 +15,16 @@ import 'package:is_agent_loop_entries/is_agent_loop_entries.dart'
         ProposedForAnIntent;
 import 'package:is_content_id/is_content_id.dart' show ObjectId;
 import 'package:is_conversation_vocabulary/is_conversation_vocabulary.dart'
-    show
-        BodyFieldName,
-        PinnedBodyFields,
-        PostEndpoint,
-        PostsUnderWebAddress,
-        PostsWithPinnedBodyFields;
+    show AddressInExternalSystem, PlatformName, PostEndpoint;
 import 'package:is_docking_station_entries/is_docking_station_entries.dart'
     show
         CallSettingsChosen,
-        DeliveryItem,
         DockingStationEntryKind,
         OperatorName,
         TrajectoryClosedByOperator,
         encodeDecision;
-import 'package:is_driver_unit_take_loop/is_driver_unit_take_loop.dart'
-    show FileDriver, ModelDriver, ProgramDriver;
+import 'package:is_driver_vocabulary/is_driver_vocabulary.dart'
+    show FileDriver, ProgramDriver;
 import 'package:is_flight_director_service/is_flight_director_service.dart';
 import 'package:is_flight_director_deciding/is_flight_director_deciding.dart';
 import 'package:is_flight_director_entries/is_flight_director_entries.dart';
@@ -42,7 +36,6 @@ import 'package:is_program_request_vocabulary/is_program_request_vocabulary.dart
     show
         Args,
         BuiltFileSaved,
-        MediaType,
         ProgramName,
         ProgramsFolder,
         RunResult,
@@ -60,12 +53,13 @@ import 'package:is_logbook_vocabulary/is_logbook_vocabulary.dart'
         SenderWritableKind,
         UserId,
         WriteRefusal;
+import 'package:is_media_type/is_media_type.dart' show MediaType;
 import 'package:is_node_vocabulary/is_node_vocabulary.dart'
     show ActorId, EntryId, MissionId, PersonName, RuleName, TrajectoryId;
 import 'package:is_relayed_event_vocabulary/is_relayed_event_vocabulary.dart'
     show ChosenInDialog;
 import 'package:is_web_address_vocabulary/is_web_address_vocabulary.dart'
-    show AddressPrefix, Origin, PathPrefix, WebPath;
+    show AddressPrefix, Origin, PathPrefix;
 import 'package:test/test.dart';
 
 import 'fake_ids.dart';
@@ -174,7 +168,7 @@ final _rulesVersionWithPersonButNoRow = rulesTableJson(
 /// `nick-claude-team`/`claude-opus-5-5` at [effort], in the relayed event
 /// [event].
 Entry _callSettingsChosenEntry({
-  required DeliveryItem event,
+  required ObjectId event,
   String chooser = _callSettingsChooser,
   Effort effort = Effort.medium,
 }) => logbookEntry(
@@ -226,10 +220,10 @@ JsonObject get _makeup => makeupJson(programs: const []);
 /// Writes the rules version, the docking station's admission and the deck
 /// chief's assignment through [writer], under [makeup] (no programs by
 /// default) and [rulesVersion] (granting nothing by default). The
-/// admission is the [position]th event of [delivery]. Returns the
+/// admission is the event [delivery] names. Returns the
 /// trajectory's id, the admission's event, and the assigned entry's hash:
 /// the chain's tip so far, for whatever is written on it next.
-Future<({TrajectoryId trajectory, DeliveryItem event, ObjectId assigned})>
+Future<({TrajectoryId trajectory, ObjectId event, ObjectId assigned})>
 _admitAndAssign(
   LogbookWriter writer, {
   JsonObject? makeup,
@@ -237,7 +231,6 @@ _admitAndAssign(
   int suit = 1,
   int loopUser = 1,
   String delivery = 'fake delivery',
-  int position = 0,
 }) async {
   await _store(
     writer,
@@ -249,7 +242,6 @@ _admitAndAssign(
   );
   final (:entry, :trajectory, :mission, :event) = admittedStartingTrajectory(
     delivery: delivery,
-    position: position,
     makeup: makeup ?? _makeup,
   );
   await _store(writer, entry);
@@ -344,7 +336,10 @@ List<FlightDirectorDecisionOnAction> _decisionsIn(Directory journalDir) => [
     if (utf8
         .decode(bytes, allowMalformed: true)
         .startsWith('${FlightDirectorDecisionOnAction.kind.name}\n'))
-      if (FlightDirectorDecisionEntry.readFromHistory(_afterHeader(bytes))
+      if (FlightDirectorDecisionEntry.readFromHistory(
+            _afterHeader(bytes),
+            modelDrivers: const [],
+          )
           case final FlightDirectorDecisionOnAction decision)
         decision,
 ];
@@ -390,7 +385,6 @@ const _notProposedHere = Refuse(RefusedByRules('no test here proposes this'));
 
 ReadRuling _grantRead(RelativePath _) => const GrantRead(by: null);
 ModelCallRuling _refuseModelCall(AskTheModelAction _) => _notProposedHere;
-ModelDriver? _noModelDriver(Account _) => null;
 void _sayNothing(String _) {}
 
 /// [runFlightDirectorService] writing to [harness]'s logbook and, unless
@@ -406,7 +400,6 @@ Future<void> _runService(
   ReadRuling Function(RelativePath path) onRead = _grantRead,
   ModelCallRuling Function(AskTheModelAction action) onModelCall =
       _refuseModelCall,
-  ModelDriver? Function(Account account) modelDriverOf = _noModelDriver,
   bool proposalsEnabled = true,
   void Function(String line) say = _sayNothing,
   Future<void> Function(FlightDirectorRefusalOfUndecidedEntry refusal)?
@@ -416,7 +409,6 @@ Future<void> _runService(
     TrajectoryAddress? at,
     TrajectoryMakeup makeup,
     EntryId admission,
-    PostEndpoint? postEndpoint,
   )?
   onTrajectoryStarted,
   void Function(TrajectoryId trajectory, CallChoiceDecision decision)?
@@ -459,7 +451,7 @@ Future<void> _runService(
     onRulesVersion: onRulesVersion,
     onBuiltFileSaved: onBuiltFileSaved,
     agency: testAgency,
-    modelDriverOf: modelDriverOf,
+    modelDriversByAccount: const {},
     onRead: (_, path) => onRead(path),
     onWrite: (_, _) => _notProposedHere,
     onRun: (_, _, _) => _notProposedHere,
@@ -1058,6 +1050,7 @@ void main() {
           MayMakeWebRequests(
             name: RuleName.parse('web-row')!,
             where: const Anywhere(),
+            needsFirst: const NeedsNothingFirst(),
             grant: GrantToMakeWebRequests(
               ToAddressesUnder(
                 AddressPrefix.of(
@@ -1436,58 +1429,41 @@ void main() {
     expect(_skippedEntryLines(harness.journalDir), isNotEmpty);
   });
 
-  for (final (name, endpoint) in <(String, PostEndpoint)>[
-    (
-      'a web address (Teams)',
-      PostsUnderWebAddress(
-        AddressPrefix.of(
-          Origin.parse('https://smba.trafficmanager.net')!,
-          PathPrefix.parse('/v3/conversations/c/activities/')!,
-        ),
+  test('hands onTrajectoryStarted where the trajectory is, with the post '
+      'endpoint its own admission names', () async {
+    final endpoint = PostEndpoint.of(PlatformName.parse('slack')!, {
+      conversationPin: 'C1234567',
+    })!;
+    final (entry: admitted, :trajectory, mission: _, event: _) =
+        admittedStartingTrajectory(makeup: _makeup, postEndpoint: endpoint);
+
+    final started = Completer<(TrajectoryId, TrajectoryAddress?)>();
+    unawaited(
+      _runService(
+        harness,
+        subscribe: () => Stream.fromIterable([
+          rulesVersionEntry(),
+          admitted,
+          const CaughtUp(null),
+        ]),
+        onTrajectoryStarted: (trajectory, at, makeup, admission) {
+          if (!started.isCompleted) {
+            started.complete((trajectory, at));
+          }
+        },
       ),
-    ),
-    (
-      'pinned body fields (a Slack channel), never narrowed to a web '
-          'address',
-      PostsWithPinnedBodyFields.at(
-        origin: Origin.parse('https://slack.com')!,
-        path: WebPath.parse('/api/chat.postMessage')!,
-        pinned: PinnedBodyFields.pinning({
-          BodyFieldName.parse('channel')!: 'C1234567',
-        }, textField: BodyFieldName.parse('text')!)!,
-      )!,
-    ),
-  ]) {
-    test('passes a trajectory\'s own post endpoint from its admitted entry '
-        'to onTrajectoryStarted: $name', () async {
-      final (entry: admitted, :trajectory, mission: _, event: _) =
-          admittedStartingTrajectory(makeup: _makeup, postEndpoint: endpoint);
+    );
 
-      final started = Completer<(TrajectoryId, PostEndpoint?)>();
-      unawaited(
-        _runService(
-          harness,
-          subscribe: () => Stream.fromIterable([
-            rulesVersionEntry(),
-            admitted,
-            const CaughtUp(null),
-          ]),
-          onTrajectoryStarted:
-              (trajectory, at, makeup, admission, postEndpoint) {
-                if (!started.isCompleted) {
-                  started.complete((trajectory, postEndpoint));
-                }
-              },
-        ),
-      );
-
-      final (gotTrajectory, gotPostEndpoint) = await started.future.timeout(
-        const Duration(seconds: 2),
-      );
-      expect(gotTrajectory, trajectory);
-      expect(gotPostEndpoint, endpoint);
-    });
-  }
+    final (gotTrajectory, gotAt) = await started.future.timeout(
+      const Duration(seconds: 2),
+    );
+    expect(gotTrajectory, trajectory);
+    expect(gotAt, (
+      address: AddressInExternalSystem.parse('teams:19:x;messageid=1')!,
+      containingAddress: AddressInExternalSystem.parse('teams:19:x')!,
+      postEndpoint: endpoint,
+    ));
+  });
 
   test('a proposal arriving before its trajectory has rules or suit is held, '
       'not refused, and decided for real once they arrive late', () async {
@@ -1636,65 +1612,64 @@ void main() {
     expect(firedDecision!.allowed.row, RuleName.parse('nick-may-choose'));
   });
 
-  test('a call-settings-chosen entry is judged for the trajectory its own '
-      'event was admitted onto, when one delivery holds two events that '
-      'started two trajectories', () async {
-    final writer = LogbookWriter(harness.socketPath);
-    final first = await _admitAndAssign(
-      writer,
-      rulesVersion: _rulesVersionWithChooseCallSettingsRow(),
-      delivery: 'one delivery, two events',
-    );
-    final second = await _admitAndAssign(
-      writer,
-      rulesVersion: _rulesVersionWithChooseCallSettingsRow(),
-      delivery: 'one delivery, two events',
-      position: 1,
-      suit: 2,
-      loopUser: 2,
-    );
-    expect(second.event.entry, first.event.entry);
-    expect(second.trajectory, isNot(first.trajectory));
-    // One choice in each event: a lookup by the delivery alone would put
-    // both on the trajectory admitted last.
-    final choiceInFirst = _callSettingsChosenEntry(
-      event: first.event,
-      effort: Effort.low,
-    );
-    final choiceInSecond = _callSettingsChosenEntry(
-      event: second.event,
-      effort: Effort.high,
-    );
-    await _store(writer, choiceInFirst);
-    await _store(writer, choiceInSecond);
-
-    unawaited(_runService(harness));
-
-    final written = await _awaitValue(() {
-      final entries = _entriesOfKind(
-        harness.journalDir,
-        FlightDirectorAllowedCallSettingsChoice.kind,
+  test(
+    'a call-settings-chosen entry is judged for the trajectory its own '
+    'event was admitted onto, when two events started two trajectories',
+    () async {
+      final writer = LogbookWriter(harness.socketPath);
+      final first = await _admitAndAssign(
+        writer,
+        rulesVersion: _rulesVersionWithChooseCallSettingsRow(),
+        delivery: 'first event',
       );
-      return entries.length < 2 ? null : entries;
-    });
-    // A moment for a third, wrong judgment to land before asserting there
-    // wasn't one.
-    await Future<void>.delayed(const Duration(milliseconds: 200));
-    final trajectoryOfChoice = {
-      for (final json in _entriesOfKind(
-        harness.journalDir,
-        FlightDirectorAllowedCallSettingsChoice.kind,
-      ))
-        FlightDirectorAllowedCallSettingsChoice.fromJson(json)
-            .choice: FlightDirectorAllowedCallSettingsChoice.fromJson(json)
-            .trajectoryId,
-    };
-    expect(written, hasLength(2));
-    expect(trajectoryOfChoice, {
-      choiceInFirst.entryId: first.trajectory,
-      choiceInSecond.entryId: second.trajectory,
-    });
-  });
+      final second = await _admitAndAssign(
+        writer,
+        rulesVersion: _rulesVersionWithChooseCallSettingsRow(),
+        delivery: 'second event',
+        suit: 2,
+        loopUser: 2,
+      );
+      expect(second.trajectory, isNot(first.trajectory));
+      // One choice in each event.
+      final choiceInFirst = _callSettingsChosenEntry(
+        event: first.event,
+        effort: Effort.low,
+      );
+      final choiceInSecond = _callSettingsChosenEntry(
+        event: second.event,
+        effort: Effort.high,
+      );
+      await _store(writer, choiceInFirst);
+      await _store(writer, choiceInSecond);
+
+      unawaited(_runService(harness));
+
+      final written = await _awaitValue(() {
+        final entries = _entriesOfKind(
+          harness.journalDir,
+          FlightDirectorAllowedCallSettingsChoice.kind,
+        );
+        return entries.length < 2 ? null : entries;
+      });
+      // A moment for a third, wrong judgment to land before asserting there
+      // wasn't one.
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      final trajectoryOfChoice = {
+        for (final json in _entriesOfKind(
+          harness.journalDir,
+          FlightDirectorAllowedCallSettingsChoice.kind,
+        ))
+          FlightDirectorAllowedCallSettingsChoice.fromJson(json)
+              .choice: FlightDirectorAllowedCallSettingsChoice.fromJson(json)
+              .trajectoryId,
+      };
+      expect(written, hasLength(2));
+      expect(trajectoryOfChoice, {
+        choiceInFirst.entryId: first.trajectory,
+        choiceInSecond.entryId: second.trajectory,
+      });
+    },
+  );
 
   test('a call-settings-chosen entry whose chooser resolves to no one on the '
       'rules version\'s people list is refused as ChooserIsOnNoList, writes '
@@ -1826,7 +1801,7 @@ void main() {
         '(${live ? 'live' : 'in the backlog'})', () async {
       final writer = LogbookWriter(harness.socketPath);
       const delivery = 'cs-admitted-after-choice';
-      final event = DeliveryItem(ObjectId.of(utf8.encode(delivery)), 0);
+      final event = ObjectId.of(utf8.encode(delivery));
       Future<void> writeChoice() =>
           _store(writer, _callSettingsChosenEntry(event: event));
       final said = <String>[];
