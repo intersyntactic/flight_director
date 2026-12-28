@@ -8,6 +8,8 @@ import 'package:is_agent_loop_entries/is_agent_loop_entries.dart'
     show ModelRequestFromPieces, ModelRequestPiece, TextFromPieces;
 import 'package:is_content_id/is_content_id.dart' show ObjectId;
 import 'package:is_conversation_vocabulary/is_conversation_vocabulary.dart';
+import 'package:is_flight_director_entries/is_flight_director_entries.dart'
+    show GrantToStreamModelText;
 import 'package:is_flight_rules/is_flight_rules.dart' show AllowedByRow;
 import 'package:is_logbook_vocabulary/is_logbook_vocabulary.dart';
 import 'package:is_model_vocabulary/is_model_vocabulary.dart'
@@ -252,6 +254,35 @@ final cardSecrets = ApprovalCardSecrets.of(
   approve: ApprovalCardSecret.ofBytes(List.filled(32, 1))!,
   refuse: ApprovalCardSecret.ofBytes(List.filled(32, 2))!,
 )!;
+
+/// What lets a model call's text stream through [driver] to [to]; null when
+/// it can't.
+GrantToStreamModelText? streamThrough(
+  String driver, {
+  bool toConversation = false,
+  PostEndpoint? to,
+}) {
+  PostShape shape(Map<String, Object?> body) => shapeFor(
+    driver,
+    toConversation: toConversation,
+    body: {
+      ...body,
+      'at': {'streamPosition': <String, Object?>{}},
+    },
+  );
+  return GrantToStreamModelText.of(
+    piece: shape({'text': textFrom('post')}),
+    retraction: shape({
+      'kind': {'literal': 'retraction'},
+    }),
+    end: shape({
+      'kind': {'literal': 'end'},
+    }),
+    to: to ?? postEndpoint,
+    asAccount: hart,
+    by: byRow,
+  );
+}
 
 /// An approval card asking about `opens an issue`.
 GrantToPost approvalCard() => _granted(

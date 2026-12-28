@@ -256,7 +256,8 @@ Allow<Object> _allowFromJson(
           reliedOn: reliedOn,
         );
       case _AllowCase.model:
-        exactly(const {'request', 'granted', 'reliedOn'});
+        final streams = json.has('stream');
+        exactly({'request', 'granted', if (streams) 'stream', 'reliedOn'});
         final request = _entryId(json, 'request', at);
         final reads = [
           for (final id in head.reads) EntryId.parse(id.hex)!, // same digest
@@ -273,6 +274,12 @@ Allow<Object> _allowFromJson(
           ),
           _callSettingsFromJson(json.raw('granted'), '$at.granted'),
           driver: driverOf(modelDriverNamed(head.driver)),
+          stream: streams
+              ? GrantToStreamModelText._fromJson(
+                  json.object('stream'),
+                  '$at.stream',
+                )
+              : null,
           validUntil: validUntil,
           reliedOn: reliedOn,
         );

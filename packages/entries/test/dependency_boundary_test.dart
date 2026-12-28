@@ -43,6 +43,8 @@ bool _allowed(String target) {
     'dart' => _allowedSdk.contains(target),
     'package' => const {
       'checked_json',
+      // Only for the account a call's text streams as.
+      'is_account_vocabulary',
       'is_action_vocabulary',
       'is_agent_loop_entries',
       'is_content_id',

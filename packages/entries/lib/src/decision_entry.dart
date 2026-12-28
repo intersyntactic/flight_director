@@ -424,8 +424,9 @@ final class FlightDirectorDecisionOnAction extends FlightDirectorDecisionEntry {
           'through $driver',
     AllowedFetch(:final granted, :final driver) =>
       'allow fetch from ${granted.fetch.origin.value} through $driver',
-    AllowedModelCall(:final call, :final driver) =>
-      'allow model call ${call.request.hex} through $driver',
+    AllowedModelCall(:final call, :final driver, :final stream) =>
+      'allow model call ${call.request.hex} through $driver'
+          '${stream == null ? '' : ', streaming its text'}',
     AllowedPost(:final granted, :final driver) =>
       'allow ${switch (granted.content) {
         PostContent() => 'post',
@@ -550,10 +551,11 @@ Object? _decisionToJson(Decision decision) {
         ...reliedOn(),
       },
     },
-    AllowedModelCall(:final call, :final granted) => {
+    AllowedModelCall(:final call, :final granted, :final stream) => {
       'model': {
         'request': call.request.hex,
         'granted': _callSettingsToJson(granted),
+        if (stream != null) 'stream': stream._toJson(),
         ...reliedOn(),
       },
     },

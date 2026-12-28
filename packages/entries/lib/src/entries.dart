@@ -2,6 +2,7 @@ import 'dart:convert' show jsonEncode, utf8;
 import 'dart:typed_data' show Uint8List;
 
 import 'package:checked_json/checked_json.dart';
+import 'package:is_account_vocabulary/is_account_vocabulary.dart' show Account;
 import 'package:is_action_vocabulary/is_action_vocabulary.dart';
 import 'package:is_agent_loop_entries/is_agent_loop_entries.dart';
 import 'package:is_content_id/is_content_id.dart' show ObjectId;
@@ -33,4 +34,6 @@ part 'allow.dart';
 part 'call_settings.dart';
 part 'decision_entry.dart';
 part 'model_request_reading.dart';
+part 'post_to_draw.dart';
+part 'stream_grant.dart';
 part 'wire_reading.dart';

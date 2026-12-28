@@ -318,6 +318,7 @@ final class AllowedModelCall extends Allow<ModelOutput> {
     this.request,
     this.granted, {
     required this.driver,
+    required this.stream,
     required DateTime validUntil,
     required List<EntryId> reliedOn,
   }) : super._(validUntil, reliedOn);
@@ -326,6 +327,7 @@ final class AllowedModelCall extends Allow<ModelOutput> {
     ModelRequestAsRead request,
     CallSettingsGranted granted, {
     required ModelDriver driver,
+    required GrantToStreamModelText? stream,
     required DateTime validUntil,
     required List<EntryId> reliedOn,
   }) = AllowedModelCall._;
@@ -343,6 +345,10 @@ final class AllowedModelCall extends Allow<ModelOutput> {
   /// The model driver [granted]'s account maps to.
   @override
   final ModelDriver driver;
+
+  /// What lets [driver] write the call's text while it runs; null when it
+  /// may not, and then it writes none.
+  final GrantToStreamModelText? stream;
 
   /// What let it through, read from [granted], so the two can't disagree.
   AllowedBy get by => granted.allowedBy;
@@ -376,7 +382,7 @@ final class AllowedPost extends Allow<List<PostedMessage>> {
     required DateTime validUntil,
     required List<EntryId> reliedOn,
   }) {
-    final driver = _driverSending(granted);
+    final driver = _driverCarrying(granted.shape);
     if (driver == null || granted.streamPosition != null) return null;
     if (granted.content is ApprovalCardContent && by is! AllowedByRow) {
       return null;
@@ -399,17 +405,18 @@ final class AllowedPost extends Allow<List<PostedMessage>> {
   @override
   final Driver driver;
 
-  static Driver? _driverSending(GrantToPost granted) =>
-      switch (granted.sending) {
-        PostSentAsWebRequests() => WebDriver.named(granted.driver),
-        PostBodiesToConversation() => XflowDriver.named(granted.driver),
-      };
-
   @override
   Object? _outputToJson(List<PostedMessage> output) => [
     for (final message in output) encodePostedMessage(message),
   ];
 }
+
+/// The driver [shape] names, when it is one that sends a post the way
+/// [shape] says to; null otherwise.
+Driver? _driverCarrying(PostShape shape) => switch (shape.delivery) {
+  PostAsWebRequests() => WebDriver.named(shape.driver),
+  BodiesToPinnedConversation() => XflowDriver.named(shape.driver),
+};
 
 /// A [MakeWebRequestsAction]'s requests, each bound to its own redirect rule,
 /// with the row or person that granted that rule: never empty, never a GET.
