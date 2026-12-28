@@ -5,6 +5,7 @@ library;
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:checked_json/checked_json.dart' show JsonValue;
@@ -14,7 +15,7 @@ import 'package:is_action_vocabulary/is_action_vocabulary.dart'
 import 'package:is_agent_loop_entries/is_agent_loop_entries.dart';
 import 'package:is_content_id/is_content_id.dart' show ObjectId;
 import 'package:is_conversation_vocabulary/is_conversation_vocabulary.dart'
-    show PostShape;
+    show LiveTextOutcome, PostShape, ReplacedLiveTexts;
 import 'package:is_driver_unit_take_loop/is_driver_unit_take_loop.dart'
     show
         DriverProcessStopped,
@@ -28,7 +29,7 @@ import 'package:is_flight_director_entries/is_flight_director_entries.dart';
 import 'package:is_flight_director_service/is_flight_director_service.dart';
 import 'package:is_flight_rules/is_flight_rules.dart';
 import 'package:is_logbook_client/is_logbook_client.dart'
-    show CaughtUp, Entry, Subscribed;
+    show CaughtUp, Entry, LogbookReader, Subscribed;
 import 'package:is_logbook_vocabulary/is_logbook_vocabulary.dart'
     show
         DriverName,
@@ -37,12 +38,15 @@ import 'package:is_logbook_vocabulary/is_logbook_vocabulary.dart'
         RefusedWithoutDetail,
         RefusalWithoutDetail,
         SenderWritableKind,
+        UserId,
         WriteRefusal;
 import 'package:is_model_vocabulary/is_model_vocabulary.dart';
 import 'package:is_node_vocabulary/is_node_vocabulary.dart' show RuleName;
+import 'package:is_outcome_vocabulary/is_outcome_vocabulary.dart' show Ran;
 import 'package:test/test.dart';
 
 import 'fixtures.dart';
+import 'logbook_service_harness.dart';
 
 final _account = Account.parse('nick-claude-team')!;
 final _modelDriver = ModelDriver.declared(DriverName.parse('claude-a')!)!;
@@ -50,30 +54,30 @@ final _run = UnitRun.parse('a' * 32)!;
 final _laterRun = UnitRun.parse('b' * 32)!;
 
 /// A shape holding the whole reply so far, through xflow's driver.
-final _shape = PostShape.fromJson(
-  JsonValue.parse({
-    'platform': 'teams',
-    'driver': 'xflow-driver',
-    'toConversation': {'pinned': 'conversation'},
-    'escapeTables': {'plain': <String, Object?>{}},
-    'templates': {
-      'body': {
-        'object': {
+const _shapeJson = <String, Object?>{
+  'platform': 'teams',
+  'driver': 'xflow-driver',
+  'toConversation': {'pinned': 'conversation'},
+  'escapeTables': {'plain': <String, Object?>{}},
+  'templates': {
+    'body': {
+      'object': {
+        'text': {
           'text': {
-            'text': {
-              'escape': 'plain',
-              'maxLength': 1000,
-              'nonEmpty': false,
-              'source': 'post',
-            },
+            'escape': 'plain',
+            'maxLength': 1000,
+            'nonEmpty': false,
+            'source': 'post',
           },
         },
       },
     },
-    'body': 'body',
-    'maxRequestsPerPost': 1,
-  }),
-);
+  },
+  'body': 'body',
+  'maxRequestsPerPost': 1,
+};
+
+final _shape = PostShape.fromJson(JsonValue.parse(_shapeJson));
 
 /// Keeps every entry sent, as the logbook would store it, and refuses a live
 /// text permission with [refusal] when there is one.
@@ -125,7 +129,7 @@ Entry _stopped(UnitRun run) => logbookEntry(
 );
 
 /// A trajectory, and a model call proposed on it.
-({List<Entry> start, Entry proposal}) _callProposed() {
+({List<Entry> start, Entry proposal}) _callProposed({Entry? rules}) {
   final a = admittedStartingTrajectory(postEndpoint: teamsPostEndpoint);
   final assigned = assignedEntry(a.trajectory, a.mission);
   Entry piece(String text, ObjectId previous) => logbookEntry(
@@ -152,7 +156,14 @@ Entry _stopped(UnitRun run) => logbookEntry(
     trajectory: a.trajectory,
   );
   return (
-    start: [rulesVersionEntry(), a.entry, assigned, system, asked, request],
+    start: [
+      rules ?? rulesVersionEntry(),
+      a.entry,
+      assigned,
+      system,
+      asked,
+      request,
+    ],
     proposal: proposalEntry(
       request.id,
       a.trajectory,
@@ -237,7 +248,151 @@ AllowedModelCall _callIn(Entry entry) =>
       final other => fail('not an allowed model call: ${other.describe()}'),
     };
 
+/// A rules version whose one row lets any trajectory stream in [_shapeJson].
+final _rulesThatStream = logbookEntry(
+  Kind.parse('rules-version')!,
+  null,
+  jsonBody(
+    rulesTableJson(
+      postShapes: {'live': _shapeJson},
+      rules: [
+        MayStream.of(
+          name: RuleName.parse('may-stream')!,
+          where: const Anywhere(),
+          goesAs: GoesAsAccount(_account),
+          shape: PostShapeName.parse('live')!,
+        )!.toJson(),
+      ],
+    ),
+  ),
+);
+
 void main() {
+  test('over a real logbook, the production rulings give a streaming call its '
+      'permission, and the logbook keeps one for each call', () async {
+    final me = int.parse(Process.runSync('id', ['-u']).stdout.toString());
+    final harness = await LogbookServiceHarness.start(
+      [
+        'rules-version',
+        'event-admitted-to-mission',
+        'users-assigned-to-trajectory',
+        ModelRequestPiece.kind.name,
+        ModelRequestFromPieces.kind.name,
+        ActionProposedByAgentLoop.kind.name,
+        FlightDirectorDecisionOnAction.kind.name,
+        Kind.outcomeOfProposedAction.name,
+        skippedMalformedEntryKind.name,
+      ],
+      withReadSocket: true,
+      uidOf: (user) => switch (user) {
+        _ when user == loopUserNumbered(1).name => UserId.parse(me),
+        _ when user == suitNumbered(1).name => UserId.parse(me + 1),
+        _ => null,
+      },
+    );
+    addTearDown(harness.stop);
+    final client = LogbookClient(harness.socketPath);
+    final (:start, :proposal) = _callProposed(rules: _rulesThatStream);
+    for (final entry in [...start, proposal]) {
+      await client.send(
+        Kind.parse(entry.kind.name)!,
+        entry.body,
+        previous: entry.previous,
+      );
+    }
+
+    final grants = GrantsReaches(agency: testAgency);
+    final writer = FlightDirectorEntryWriter(client);
+    final drain = StreamController<void>();
+    final said = <String>[];
+    final service = runFlightDirectorService(
+      // The driver's serving entry comes from a user this test isn't.
+      subscribe: () async* {
+        yield _serving();
+        yield* LogbookReader(harness.readSocketPath!)
+            .subscribe(kinds: kindsTheFlightDirectorReads);
+      },
+      writer: writer,
+      proposalsEnabled: true,
+      entryIndex: EntryIndex(),
+      writeRefusal: writer.writeRefusal,
+      writeLogbookEntry: writer.writeLogbookEntry,
+      writeDrawingRequest: writer.writeDrawingRequest,
+      writeLiveTextPermission: writer.writeLiveTextPermission,
+      writeOutcomeExtending: writer.writeOutcomeExtending,
+      writeAllowedCallSettingsChoice: writer.writeAllowedCallSettingsChoice,
+      writeRefusedCallSettingsChoice: writer.writeRefusedCallSettingsChoice,
+      say: said.add,
+      onTrajectoryStarted: (trajectory, at, makeup, admission) =>
+          grants.noteTrajectoryStart(
+            trajectory,
+            at: at,
+            makeup: makeup,
+            admission: admission,
+          ),
+      onRulesVersion: grants.noteRulesVersion,
+      agency: testAgency,
+      modelDriversByAccount: {_account: _modelDriver},
+      onRead: grants.onRead,
+      onWrite: grants.onWrite,
+      onRun: grants.onRun,
+      onWebRequests: grants.onWebRequests,
+      onFetch: grants.onFetch,
+      onModelCall: grants.onModelCall,
+      onPost: grants.onPost,
+      drainOn: drain.stream,
+    );
+    await Future<void>.delayed(const Duration(seconds: 1));
+    drain.add(null);
+    await service;
+
+    final kept = <Entry>[];
+    await for (final item in LogbookReader(
+      harness.readSocketPath!,
+    ).subscribe(kinds: {FlightDirectorDecisionOnAction.kind})) {
+      if (item is! Entry) break;
+      kept.add(item);
+    }
+    expect(kept, hasLength(2), reason: said.join('\n'));
+    expect(_callIn(kept.first).streams, isTrue);
+    final permission = _permissionIn(kept.last)!;
+    expect(permission.call, kept.first.entryId);
+    expect(permission.grant.to, teamsPostEndpoint);
+    expect(permission.grant.asAccount, _account);
+    expect(
+      permission.grant.by,
+      AllowedByRow(
+        RuleName.parse('may-stream')!,
+        rules: _rulesThatStream.entryId,
+      ),
+    );
+
+    // The same call, another row: other bytes, so not the same entry.
+    final second = LiveTextPermission.of(
+      switch (FlightDirectorDecisionEntry.readFromHistory(
+        kept.first.body,
+        modelDrivers: [_modelDriver],
+      )) {
+        final FlightDirectorDecisionOnAction allowed => allowed,
+        final other => fail('not a decision: ${other.describe()}'),
+      },
+      call: kept.first.entryId,
+      grant: LiveTextGrant.of(
+        shape: _shape,
+        to: teamsPostEndpoint,
+        asAccount: _account,
+        by: AllowedByRow(
+          RuleName.parse('another-row')!,
+          rules: _rulesThatStream.entryId,
+        ),
+      )!,
+    )!;
+    expect(
+      await writer.writeLiveTextPermission(second),
+      contains('decided-again'),
+    );
+  });
+
   test('a call that may stream is allowed as one, then its permission is '
       "written on that allow, to the driver its shape names", () async {
     final (:start, :proposal) = _callProposed();
@@ -330,10 +485,14 @@ void main() {
         callTaken,
         taken,
         callDone,
-        on(Kind.outcomeOfProposedAction, taken, {
-          'liveTextPermission': permission.entryId.hex,
-          'result': {'kind': 'nothingRan', 'why': 'test'},
-        }),
+        on(
+          Kind.outcomeOfProposedAction,
+          taken,
+          LiveTextOutcome(
+            liveTextPermission: permission.entryId,
+            result: Ran(ReplacedLiveTexts.none),
+          ).toJson(),
+        ),
       ];
 
       final again = await _over(

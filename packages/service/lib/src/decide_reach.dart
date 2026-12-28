@@ -426,7 +426,7 @@ LiveTextGrant? _liveTextGranted(
 ) => switch (rulesVersion.streamGrantFor(at: at)) {
   null => null,
   final stream => LiveTextGrant.of(
-    shape: stream.piece,
+    shape: stream.shape,
     to: stream.to,
     asAccount: stream.account,
     by: AllowedByRow(stream.row, rules: stream.version),
