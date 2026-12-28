@@ -113,6 +113,7 @@ _runOver(
     entryIndex: EntryIndex(),
     writeRefusal: writer.writeRefusal,
     writeLogbookEntry: writer.writeLogbookEntry,
+    writeDrawingRequest: writer.writeDrawingRequest,
     writeOutcomeExtending: writer.writeOutcomeExtending,
     writeAllowedCallSettingsChoice: writer.writeAllowedCallSettingsChoice,
     writeRefusedCallSettingsChoice: writer.writeRefusedCallSettingsChoice,

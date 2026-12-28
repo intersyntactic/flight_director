@@ -12,7 +12,12 @@
   dependency.
 - **Breaking:** `onTrajectoryStarted` hands over one `TrajectoryAddress`,
   which holds the post endpoint, in place of the two apart.
-- Every post is denied until the service asks a connector for its drawing.
+- **Breaking:** a post is allowed only as its connector draws it. The
+  service asks with a `DrawingRequest`, waits up to 30 seconds for the
+  answer, and decides on it under the rules then in force. `onPost` answers
+  a `PostLookup`, and `writeDrawingRequest` is required. Set
+  `FLIGHT_DIRECTOR_DRAWS_POSTS_FOR` to the platforms whose connector draws
+  here: unset, every post is denied.
 - An action whose rules row needs a person's okay is denied, since the
   service doesn't ask for one yet.
 - On the r5 vocabularies, among them rules table format v6. A person's

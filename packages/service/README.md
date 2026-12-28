@@ -53,8 +53,12 @@ before both is held until they do, or refused once the trajectory closes.
 - A **model call** is checked against the `model-request` and
   `model-request-piece` entries read from the call's own trajectory's chain,
   and no other.
-- A **post** is denied: it is allowed only on its connector's drawing, and
-  the service doesn't ask for one yet.
+- A **post** is allowed only as its connector draws it. The service writes a
+  `drawing-request.<platform>` entry, holds the proposal until the first
+  `answer-to-drawing-request.<platform>` extends it, and checks what was
+  drawn against the shape the rules row names. The row is looked up again
+  when the answer comes. A post not drawn within 30 seconds is denied, as is
+  one for a platform not in `FLIGHT_DIRECTOR_DRAWS_POSTS_FOR`.
 - An action whose rules row needs a person's okay is denied: the service
   doesn't ask a person yet.
 - A **call-settings choice** is judged against the newest rules version,
@@ -89,6 +93,7 @@ AGENCY=hart \
 FLIGHT_DIRECTOR_LOGBOOK_SOCKET=/run/intersyntactic-logbook/writer.sock \
 FLIGHT_DIRECTOR_LOGBOOK_READ_SOCKET=/run/intersyntactic-logbook/reader.sock \
 FLIGHT_DIRECTOR_MODEL_DRIVER_BY_ACCOUNT_FILE=/etc/flight-director/model-driver-by-account.json \
+FLIGHT_DIRECTOR_DRAWS_POSTS_FOR='xflow' \
 FLIGHT_DIRECTOR_PROPOSALS_ENABLED=1 \
   dart run bin/flight_director_service.dart
 ```
@@ -96,9 +101,14 @@ FLIGHT_DIRECTOR_PROPOSALS_ENABLED=1 \
 `bin/flight_director_service.dart`'s doc comment says what each variable
 holds; a missing or invalid `AGENCY` exits 64. The logbook's read grant for
 the flight director's user must include every kind
-`kindsTheFlightDirectorReads` names (`dart run bin/subscribed_kinds.dart`
-prints them), among them its own `flight-director-decision-on-action`
+`kindsReadWhenDrawingFor` names for those platforms
+(`dart run bin/subscribed_kinds.dart xflow` prints them), among them its own `flight-director-decision-on-action`
 entries and the drivers' `take` entries, which a restart reads back.
+
+For each platform it draws for, the logbook's table also lets the flight
+director send `drawing-request.<platform>`, and has an
+`extends: answer-to-drawing-request.<platform> drawing-request.<platform>`
+line, so a request is answered once.
 
 `SIGTERM` stops it taking new entries once the one in hand is finished.
 

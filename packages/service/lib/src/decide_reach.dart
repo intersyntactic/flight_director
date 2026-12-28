@@ -208,10 +208,37 @@ final class GrantsReaches {
     ),
   };
 
-  /// Refused: a post is allowed on its connector's drawing, and nothing
-  /// asks for one yet.
-  PostRuling onPost(TrajectoryId trajectory, PostAction action) =>
-      const Refuse(RefusedByRules('no post can be drawn yet'));
+  /// The row that lets [trajectory] post into its own conversation, in the
+  /// shape and as the account that row names. The post is allowed only once
+  /// its connector has drawn it in that shape.
+  PostLookup onPost(TrajectoryId trajectory, PostAction action) {
+    final rulesVersion = _rulesVersion;
+    if (rulesVersion == null) return const PostMayNotGo(Refuse(NoRulesEntry()));
+    return switch (rulesVersion.postGrantFor(at: _atOf[trajectory])) {
+      null => PostMayNotGo(Refuse(NoRowCovers(rules: rulesVersion.entry))),
+      GrantedOnceOkayed() => const PostMayNotGo(_needsAnOkay),
+      GrantedNow(:final grant) => PostMayGo(grant),
+    };
+  }
+}
+
+/// What the rules say of a post before anything is drawn.
+sealed class PostLookup {
+  const PostLookup();
+}
+
+/// The post may go as [grant] says, once its connector has drawn it.
+final class PostMayGo extends PostLookup {
+  const PostMayGo(this.grant);
+
+  final PostGrant grant;
+}
+
+/// The post may not go, for [refusal].
+final class PostMayNotGo extends PostLookup {
+  const PostMayNotGo(this.refusal);
+
+  final Refuse refusal;
 }
 
 /// The refusal of an action whose row needs a person's okay. It isn't

@@ -230,6 +230,7 @@ void main() {
       entryIndex: entryIndex,
       writeRefusal: entryWriter.writeRefusal,
       writeLogbookEntry: entryWriter.writeLogbookEntry,
+      writeDrawingRequest: entryWriter.writeDrawingRequest,
       writeAllowedCallSettingsChoice:
           entryWriter.writeAllowedCallSettingsChoice,
       writeRefusedCallSettingsChoice:
@@ -244,7 +245,7 @@ void main() {
       onWebRequests: (_, _) => _refused,
       onFetch: (_, _) => _refused,
       onModelCall: (_, _, _) => _refused,
-      onPost: (_, _) => _refused,
+      onPost: (_, _) => const PostMayNotGo(_refused),
       drainOn: drain.stream,
     );
 
@@ -306,6 +307,7 @@ void main() {
       entryIndex: entryIndex,
       writeRefusal: writer.writeRefusal,
       writeLogbookEntry: writer.writeLogbookEntry,
+      writeDrawingRequest: writer.writeDrawingRequest,
       writeAllowedCallSettingsChoice: writer.writeAllowedCallSettingsChoice,
       writeRefusedCallSettingsChoice: writer.writeRefusedCallSettingsChoice,
       writeOutcomeExtending: writer.writeOutcomeExtending,
@@ -318,7 +320,7 @@ void main() {
       onWebRequests: (_, _) => _refused,
       onFetch: (_, _) => _refused,
       onModelCall: (_, _, _) => _refused,
-      onPost: (_, _) => _refused,
+      onPost: (_, _) => const PostMayNotGo(_refused),
       drainOn: stop.future.asStream(),
     );
 
@@ -357,6 +359,7 @@ void main() {
       entryIndex: entryIndex,
       writeRefusal: writer.writeRefusal,
       writeLogbookEntry: writer.writeLogbookEntry,
+      writeDrawingRequest: writer.writeDrawingRequest,
       writeOutcomeExtending: writer.writeOutcomeExtending,
       writeAllowedCallSettingsChoice: writer.writeAllowedCallSettingsChoice,
       writeRefusedCallSettingsChoice: writer.writeRefusedCallSettingsChoice,
@@ -369,7 +372,7 @@ void main() {
       onWebRequests: (_, _) => _refused,
       onFetch: (_, _) => _refused,
       onModelCall: (_, _, _) => _refused,
-      onPost: (_, _) => _refused,
+      onPost: (_, _) => const PostMayNotGo(_refused),
       drainOn: neverDrains.stream,
     );
 

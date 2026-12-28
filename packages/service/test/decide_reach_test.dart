@@ -308,17 +308,29 @@ void main() {
     });
   });
 
-  test('GrantsReaches.onPost refuses every post, since none can be drawn '
-      'yet', () {
+  group('GrantsReaches.onPost', () {
     final post = PostAction(PostContent(text: PostText.parse('hi')!));
-    expect(
-      _grants(version: _rulesVersion()).onPost(_trajectory, post),
-      isA<Refuse>().having(
-        (r) => r.reason.why,
-        'why',
-        'no post can be drawn yet',
-      ),
-    );
+    test('refuses NoRulesEntry while no rules version is in force', () {
+      expect(
+        _grants().onPost(_trajectory, post),
+        isA<PostMayNotGo>().having(
+          (p) => p.refusal.reason,
+          'reason',
+          isA<NoRulesEntry>(),
+        ),
+      );
+    });
+
+    test('refuses when no row lets the trajectory post', () {
+      expect(
+        _grants(version: _rulesVersion()).onPost(_trajectory, post),
+        isA<PostMayNotGo>().having(
+          (p) => p.refusal,
+          'refusal',
+          _refusedNoRowCovers,
+        ),
+      );
+    });
   });
 
   group('GrantsReaches.onFetch', () {

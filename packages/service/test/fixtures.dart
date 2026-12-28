@@ -81,12 +81,13 @@ Uint8List jsonBody(Object? value) =>
 Map<String, Object?> rulesTableJson({
   List<Object?> rules = const [],
   Map<String, Object?> people = const {},
+  Map<String, Object?> postShapes = const {},
 }) => {
   'format': 'v6',
   'askWhetherToGoOn': 'We have gone {rounds} rounds. Keep going?',
   'startingModel': {'account': 'nick-claude-team', 'model': 'claude-opus-5-5'},
   'people': people,
-  'postShapes': <String, Object?>{},
+  'postShapes': postShapes,
   'rules': rules,
 };
 

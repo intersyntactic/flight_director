@@ -42,10 +42,12 @@ final class LogbookServiceHarness {
   /// `users-assigned-to-trajectory` names real users — a map of made-up
   /// uids for the loop/suit names a test writes, rather than real OS
   /// accounts. [now] is the service's own clock, which decides `not-yet`
-  /// and `expired` against an allow's `valid-until`.
+  /// and `expired` against an allow's `valid-until`. Each of [extendsLines]
+  /// is a kind and the kinds it may follow on a chain no trajectory owns.
   static Future<LogbookServiceHarness> start(
     List<String> kinds, {
     bool withReadSocket = false,
+    List<String> extendsLines = const [],
     UserId? Function(String user)? uidOf,
     DateTime Function() now = DateTime.now,
   }) async {
@@ -57,7 +59,12 @@ final class LogbookServiceHarness {
     // expect to see everything written during the test, not just this
     // user's own send kinds.
     final senders = SenderTable.parse(
-      Uint8List.fromList(utf8.encode('$me ${kinds.join(' ')}\nreads: $me *\n')),
+      Uint8List.fromList(
+        utf8.encode(
+          '$me ${kinds.join(' ')}\nreads: $me *\n'
+          '${[for (final line in extendsLines) 'extends: $line\n'].join()}',
+        ),
+      ),
     );
     final socketPath = '${dir.path}/logbook.sock';
     final readSocketPath = withReadSocket

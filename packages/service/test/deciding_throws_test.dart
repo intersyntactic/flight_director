@@ -95,6 +95,7 @@ Future<FlightDirectorRefusalOfUndecidedEntry> _refusalWhenDecisionIsRefused(
     entryIndex: entryIndex,
     writeRefusal: (refusal) async => refused.complete(refusal),
     writeLogbookEntry: (_) async {},
+    writeDrawingRequest: (_) => throw StateError('no post is drawn here'),
     writeOutcomeExtending: ({
       required proposed,
       required extending,
@@ -197,6 +198,7 @@ void main() {
         if (refused.length == 2) bothRefused.complete();
       },
       writeLogbookEntry: (_) async {},
+      writeDrawingRequest: (_) => throw StateError('no post is drawn here'),
       writeOutcomeExtending: ({
         required proposed,
         required extending,
