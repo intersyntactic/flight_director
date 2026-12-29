@@ -203,7 +203,7 @@ Entry _allowedChoiceEntry(
       choice: choice.entryId,
       chooser: ActorId.parse(_callSettingsChooser)!,
       person: PersonName.parse(_callSettingsPerson)!,
-      row: RuleName.parse('nick-may-choose')!,
+      rows: {RuleName.parse('nick-may-choose')!},
       rules: fakeEntryId(utf8.encode('fake rules version')),
       settings: ModelAndAccount(
         account: Account.parse('nick-claude-team')!,
@@ -1597,7 +1597,7 @@ void main() {
     expect(allowed.trajectoryId, trajectory);
     expect(allowed.chooser, ActorId.parse(_callSettingsChooser));
     expect(allowed.person, PersonName.parse(_callSettingsPerson));
-    expect(allowed.row, RuleName.parse('nick-may-choose'));
+    expect(allowed.rows, {RuleName.parse('nick-may-choose')});
     expect(allowed.settings.account, Account.parse('nick-claude-team'));
     expect(allowed.settings.model, ModelName.parse('claude-opus-5-5'));
     expect(allowed.effortChosen, Effort.medium);
@@ -1611,7 +1611,7 @@ void main() {
 
     await _awaitValue(() => firedTrajectory);
     expect(firedTrajectory, trajectory);
-    expect(firedDecision!.allowed.row, RuleName.parse('nick-may-choose'));
+    expect(firedDecision!.allowed.rows, {RuleName.parse('nick-may-choose')});
   });
 
   test(

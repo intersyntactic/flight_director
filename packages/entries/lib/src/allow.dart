@@ -350,16 +350,14 @@ final class AllowedModelCall extends Allow<ModelOutput> {
   /// it goes is said only by the call's [LiveTextPermission].
   final bool streams;
 
-  /// What let it through, read from [granted], so the two can't disagree.
-  AllowedBy get by => granted.allowedBy;
-
   @override
   Object? _outputToJson(ModelOutput output) => output.toJson();
 }
 
 /// A post, or an approval card, into the trajectory's own conversation:
-/// exactly what [granted] holds, checked against its signed-off shape when
-/// it was decided, and carried by the driver that shape names.
+/// exactly what [granted] holds, carried by the driver its signed-off shape
+/// names. For a post, that is the address, the conversation and the fixed
+/// settings; nobody checked the contents its connector drew.
 final class AllowedPost extends Allow<List<PostedMessage>> {
   AllowedPost._(
     this.granted, {
@@ -374,8 +372,7 @@ final class AllowedPost extends Allow<List<PostedMessage>> {
   /// - the driver its shape names is one that sends a post the way
   ///   [GrantToPost.sending] says: the web driver sends web requests, and
   ///   xflow's driver hands bodies to a conversation;
-  /// - a card is allowed by a row, since a card never waits on a person;
-  /// - it has no stream position, which no post has.
+  /// - a card is allowed by a row, since a card never waits on a person.
   static AllowedPost? of(
     GrantToPost granted, {
     required AllowedByRowOrPerson by,
@@ -383,10 +380,8 @@ final class AllowedPost extends Allow<List<PostedMessage>> {
     required List<EntryId> reliedOn,
   }) {
     final driver = _driverCarrying(granted.shape);
-    if (driver == null || granted.streamPosition != null) return null;
-    if (granted.content is ApprovalCardContent && by is! AllowedByRow) {
-      return null;
-    }
+    if (driver == null) return null;
+    if (granted is ApprovalCardGrant && by is! AllowedByRow) return null;
     return AllowedPost._(
       granted,
       driver: driver,

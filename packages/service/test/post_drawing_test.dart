@@ -5,7 +5,7 @@ library;
 import 'dart:async';
 import 'dart:io';
 
-import 'package:checked_json/checked_json.dart' show JsonObject;
+import 'package:checked_json/checked_json.dart' show JsonObject, JsonValue;
 import 'package:is_account_vocabulary/is_account_vocabulary.dart' show Account;
 import 'package:is_action_vocabulary/is_action_vocabulary.dart' show PostAction;
 import 'package:is_agent_loop_entries/is_agent_loop_entries.dart'
@@ -48,72 +48,23 @@ final _teams = PlatformName.parse('teams')!;
 final _requestKind = DrawingRequest.kindFor(_teams);
 final _answerKind = DrawingRequest.answerKindFor(_teams);
 
-/// The longest text one message of [_shapeJson] holds.
-const _longest = 200;
-
-/// A shape whose one body is a post's text, handed to the conversation by
-/// xflow's driver.
-Map<String, Object?> _shapeJson({
-  int longest = _longest,
-  int? footer,
-  int? secondText,
-  int? optionalNote,
-}) => {
+/// A shape of up to [most] messages, whose `kind` is fixed and whose `text`
+/// its connector fills, handed to the conversation by xflow's driver.
+Map<String, Object?> _shapeJson({int most = 1}) => {
   'platform': 'teams',
   'driver': 'xflow-driver',
   'toConversation': {'pinned': 'conversation'},
-  'escapeTables': {'plain': <String, Object?>{}},
-  'templates': {
+  'post': {
     'body': {
       'object': {
+        'kind': {'fixed': 'posted'},
         'text': {
-          'text': {
-            'escape': 'plain',
-            'maxLength': longest,
-            'nonEmpty': true,
-            'source': 'post',
-          },
+          'place': {'name': 'text', 'takes': 'text', 'mayBeLeftOut': false},
         },
-        if (secondText != null)
-          'again': {
-            'text': {
-              'escape': 'plain',
-              'maxLength': secondText,
-              'nonEmpty': true,
-              'source': 'post',
-            },
-          },
-        if (optionalNote != null)
-          'notes': {
-            'list': {
-              'of': ['note'],
-              'min': 0,
-              'max': 1,
-            },
-          },
-        if (footer != null)
-          'footer': {
-            'text': {
-              'escape': 'plain',
-              'maxLength': footer,
-              'nonEmpty': false,
-              'source': 'post',
-            },
-          },
       },
     },
-    if (optionalNote != null)
-      'note': {
-        'text': {
-          'escape': 'plain',
-          'maxLength': optionalNote,
-          'nonEmpty': true,
-          'source': 'post',
-        },
-      },
+    'maxRequestsPerPost': most,
   },
-  'body': 'body',
-  'maxRequestsPerPost': 1,
 };
 
 final _hart = PersonName.parse('hart')!;
@@ -152,19 +103,21 @@ Entry _rules({
 /// What a connector answers to [request], the entry [id].
 typedef _Draws = JsonObject Function(DrawingRequest request, EntryId id);
 
-String _textOf(DrawingRequest request) => switch (request.content) {
-  PostContent(:final text) => text.value,
-  final other => fail('not a post: $other'),
-};
+String _textOf(DrawingRequest request) => request.content.text.value;
 
-JsonObject _drawnAs(String text, DrawingRequest request, EntryId id) =>
-    DrawnPost.of(
-      trajectory: request.trajectory,
-      drawingRequest: id,
-      bodies: [
-        JsonObject.of({'text': text}),
-      ],
-    )!.toJson();
+/// [text] drawn for the place named [place].
+JsonObject _drawnAs(
+  String text,
+  DrawingRequest request,
+  EntryId id, {
+  String place = 'text',
+}) => DrawnPost.of(
+  trajectory: request.trajectory,
+  drawingRequest: id,
+  contents: [
+    MessageContents.fromJson(JsonValue.parse({place: text})),
+  ],
+)!.toJson();
 
 JsonObject _drawsIt(DrawingRequest request, EntryId id) =>
     _drawnAs(_textOf(request), request, id);
@@ -402,20 +355,23 @@ void main() {
 
   for (final (name, draws, denied) in <(String, _Draws, Matcher)>[
     (
-      'its connector says it is too long, telling the agent the limits',
-      _refuses(WhyNotDrawn.tooLong),
-      _deniedFor(
-        PostTooLongForShape.of(maxMessages: 1, maxUnitsPerMessage: _longest),
-      ),
+      'it would take too many messages, telling the agent both numbers',
+      _refuses(TooManyMessages.of(140)!),
+      _deniedFor(PostTakesTooManyMessages.of(wouldTake: 140, limit: 1)),
+    ),
+    (
+      'it is too long for its platform, telling the agent both numbers',
+      _refuses(TooLong.of(length: 100001, most: 100000)!),
+      _deniedFor(PostTooLong.of(length: 100001, limit: 100000)),
     ),
     (
       "its connector can't draw the shape",
-      _refuses(WhyNotDrawn.unknownShape),
+      _refuses(const UnknownShape()),
       _deniedFor(isA<ShapeNotDrawnByConnector>()),
     ),
     (
-      'its connector drew other words',
-      (request, id) => _drawnAs('send money', request, id),
+      'its connector drew for a setting its shape fixes',
+      (request, id) => _drawnAs('posted', request, id, place: 'kind'),
       _deniedFor(isA<DrawingDoesNotFitShape>()),
     ),
     (
@@ -423,8 +379,8 @@ void main() {
       (request, id) => DrawnPost.of(
         trajectory: TrajectoryId.startedBy(id),
         drawingRequest: id,
-        bodies: [
-          JsonObject.of({'text': _textOf(request)}),
+        contents: [
+          MessageContents.fromJson(JsonValue.parse({'text': _textOf(request)})),
         ],
       )!.toJson(),
       _deniedSaying('answered for another post'),
@@ -435,8 +391,17 @@ void main() {
       _deniedSaying('answered for another post'),
     ),
     (
+      'its connector drew an approval card',
+      (request, id) => DrawnApprovalCard(
+        trajectory: request.trajectory,
+        drawingRequest: id,
+        body: JsonObject.of({'text': _textOf(request)}),
+      ).toJson(),
+      _deniedSaying('drew an approval card'),
+    ),
+    (
       "the answer can't be read",
-      (request, id) => JsonObject.of({'bodies': 'none'}),
+      (request, id) => JsonObject.of({'contents': 'none'}),
       _deniedSaying('could not be read'),
     ),
   ]) {
@@ -501,17 +466,12 @@ void main() {
     });
   }
 
-  test('a post too long for its shape is told the limit on its text, not the '
-      "footer's", () async {
-    await store(_rules(shape: _shapeJson(footer: 20)));
+  test("a connector's count of messages within the limit is its own fault, "
+      "never told to the agent as the post's length", () async {
+    await store(_rules(shape: _shapeJson(most: 10)));
     run();
-    await answer(await request(), _refuses(WhyNotDrawn.tooLong));
-    expect(
-      await decision(),
-      _deniedFor(
-        PostTooLongForShape.of(maxMessages: 1, maxUnitsPerMessage: _longest),
-      ),
-    );
+    await answer(await request(), _refuses(TooManyMessages.of(3)!));
+    expect(await decision(), _deniedFor(isA<DrawingDoesNotFitShape>()));
   });
 
   test(
@@ -530,32 +490,6 @@ void main() {
       expect(said, isNot(contains(contains('hi there'))));
     },
   );
-
-  test('a post too long for a shape holding its text twice is told the '
-      'smaller limit', () async {
-    await store(_rules(shape: _shapeJson(secondText: 50)));
-    run();
-    await answer(await request(), _refuses(WhyNotDrawn.tooLong));
-    expect(
-      await decision(),
-      _deniedFor(
-        PostTooLongForShape.of(maxMessages: 1, maxUnitsPerMessage: 50),
-      ),
-    );
-  });
-
-  test('a post too long for a shape with a note a message may leave out is '
-      "told the limit on its text, not the note's", () async {
-    await store(_rules(shape: _shapeJson(optionalNote: 20)));
-    run();
-    await answer(await request(), _refuses(WhyNotDrawn.tooLong));
-    expect(
-      await decision(),
-      _deniedFor(
-        PostTooLongForShape.of(maxMessages: 1, maxUnitsPerMessage: _longest),
-      ),
-    );
-  });
 
   test("an error while deciding a post is logged without its message, which "
       "could hold the post's text", () async {
@@ -576,7 +510,7 @@ void main() {
     runs.remove(first);
     await first.stop();
     await answer(asked, _drawsIt);
-    await store(_rules(shape: _shapeJson(longest: 100)));
+    await store(_rules(shape: _shapeJson(most: 2)));
 
     run(drawnWithin: const Duration(seconds: 3));
     final askedAgain = await eventually(

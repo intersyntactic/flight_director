@@ -1,18 +1,15 @@
 part of 'entries.dart';
 
-/// The flight director's request that a platform's connector draw a post:
-/// the approved [content], to be drawn for [shape] and sent to [to]. It
-/// decides nothing. The flight director checks the answer, and only then
-/// writes its one decision on [proposal].
+/// The flight director's request that a platform's connector lay out a post:
+/// [content], for the places [shape] names. It decides nothing. The flight
+/// director writes its one decision on [proposal] once it has the answer,
+/// and fills in where the post goes itself.
 ///
 /// Each platform has a kind of its own for the request ([kindFor]) and for
 /// the answer ([answerKindFor]), so the logbook's sender table can let each
 /// connector read and answer only its own platform's. The answer is
 /// conversation's `AnswerToDrawingRequest` as JSON, whose `drawingRequest` is
 /// this entry's id, written extending this entry, so the logbook keeps one.
-///
-/// A card is asked for with its texts only: the values its buttons carry
-/// are never in this entry.
 final class DrawingRequest {
   const DrawingRequest._({
     required this.proposal,
@@ -22,21 +19,15 @@ final class DrawingRequest {
     required this.content,
   });
 
-  /// Null when no drawing of it could be granted: [to] is not an endpoint
-  /// of [shape]'s platform with the values the shape needs, or one of
-  /// [shape] and [content] is an approval card's and the other a post's.
+  /// Null when no drawing of it could be granted, since [shape] doesn't
+  /// admit [to].
   static DrawingRequest? of({
     required EntryId proposal,
     required TrajectoryId trajectory,
-    required PostShape shape,
+    required OrdinaryPostShape shape,
     required PostEndpoint to,
-    required ApprovedText content,
-  }) =>
-      to.platform == shape.platform &&
-          shape.admitsPins({
-            for (final (name, value) in to.pins) name: value,
-          }) &&
-          _isCardShape(shape) == (content is ApprovalCardContent)
+    required PostContent content,
+  }) => shape.admits(to)
       ? DrawingRequest._(
           proposal: proposal,
           trajectory: trajectory,
@@ -60,9 +51,14 @@ final class DrawingRequest {
           trajectory:
               TrajectoryId.parse(json.string('trajectory')) ??
               (throw FormatException('$field.trajectory: not a trajectory')),
-          shape: PostShape.fromJson(json.value('shape')),
+          shape: switch (PostShape.fromJson(json.value('shape'))) {
+            final OrdinaryPostShape shape => shape,
+            ApprovalCardShape() || LiveTextShape() => throw FormatException(
+              '$field.shape: not a post\'s shape',
+            ),
+          },
           to: decodePostEndpoint(json.value('to')),
-          content: decodeApprovedText(json.value('content')),
+          content: decodePostContent(json.value('content')),
         ) ??
         (throw FormatException('$field: no drawing of it could be granted'));
   });
@@ -80,18 +76,18 @@ final class DrawingRequest {
   static SenderWritableKind _kindNamed(String name) =>
       Kind.parse(name)!; // a platform name's letters are a kind's
 
-  /// The post, or approval card, the agent proposed.
+  /// The post the agent proposed.
   final EntryId proposal;
   final TrajectoryId trajectory;
 
-  /// The signed-off shape the drawing must fit.
-  final PostShape shape;
+  /// The signed-off shape whose places the connector fills.
+  final OrdinaryPostShape shape;
 
   /// Where the post goes: the trajectory's own conversation.
   final PostEndpoint to;
 
-  /// The only text the drawing may show.
-  final ApprovedText content;
+  /// The agent's text and footer, for the connector to lay out.
+  final PostContent content;
 
   /// The kind this entry is written under.
   SenderWritableKind get kind => kindFor(shape.platform);
@@ -103,11 +99,7 @@ final class DrawingRequest {
       'trajectory': trajectory.hex,
       'shape': shape.toJson(),
       'to': encodePostEndpoint(to),
-      'content': encodeApprovedText(content),
+      'content': encodePostContent(content),
     }),
   );
 }
-
-/// Whether [shape] draws an approval card, as `GrantToPost.of` tells one.
-bool _isCardShape(PostShape shape) =>
-    shape.textSlots.any((slot) => slot.source != TextSource.post);

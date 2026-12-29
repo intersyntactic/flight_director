@@ -11,8 +11,9 @@
 - **Breaking:** `AllowedPost` holds a `GrantToPost`, and its `driver` is the
   one the post's shape names: the web driver for web requests, xflow's for
   bodies handed to a conversation. `AllowedPost.of` is null for any other
-  pairing, for a streamed piece, and for an approval card not allowed by a
-  row. Its `by` may be a person.
+  pairing, and for an approval card not allowed by a row. Its `by` may be a
+  person. A post's grant holds its address, its fixed settings and what its
+  connector drew, and not the agent's text.
 - **Breaking:** `FlightDirectorDecisionEntry.readFromHistory` takes the
   deployment's `modelDrivers`, and refuses a model call allowed to a driver
   that isn't one of them. A driver reading with `readForDriver` passes
@@ -27,11 +28,15 @@
   Its driver reads it with `LiveTextPermission.readForDriver`;
   `FlightDirectorDecisionOnAction.readForDriver` answers `NotForThisDriver`
   for one.
-- `DrawingRequest` asks a platform's connector to draw a post or an approval
-  card before anything is decided. Each platform has its own kinds,
+- **Breaking:** a call-settings choice names every row that allowed it:
+  `FlightDirectorAllowedCallSettingsChoice.row` and `CallGoesAsChoice.row`
+  are `rows`, written in order. `AllowedModelCall.by` and
+  `CallSettingsGranted.allowedBy` are gone.
+- `DrawingRequest` asks a platform's connector to lay out a post before
+  anything is decided. Each platform has its own kinds,
   `drawing-request.<platform>` and `answer-to-drawing-request.<platform>`;
   the answer is conversation's `AnswerToDrawingRequest`, extending the
-  request. A card's secrets are never in it.
+  request.
 - `ApprovalCardClosed` records how an approval card ended: approved or
   refused by a person the row names, or timed out. Its id is the approval an
   `AllowedByPerson` names. A press that doesn't count has no entry.

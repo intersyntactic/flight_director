@@ -53,11 +53,13 @@ before both is held until they do, or refused once the trajectory closes.
 - A **model call** is checked against the `model-request` and
   `model-request-piece` entries read from the call's own trajectory's chain,
   and no other.
-- A **post** is allowed only as its connector draws it. The service writes a
-  `drawing-request.<platform>` entry, holds the proposal until the first
-  `answer-to-drawing-request.<platform>` extends it, and checks what was
-  drawn against the shape the rules row names. The row is looked up again
-  when the answer comes. A post not drawn within 30 seconds is denied, as is
+- A **post** goes where the service says, in its connector's layout. The
+  service writes a `drawing-request.<platform>` entry and holds the proposal
+  until the first `answer-to-drawing-request.<platform>` extends it. It
+  writes each message itself, from the shape the rules row names, the
+  trajectory's own endpoint and the contents the connector drew for the
+  shape's named places. It compares those contents with nothing. The row is
+  looked up again when the answer comes. A post not drawn within 30 seconds is denied, as is
   one for a platform not in `FLIGHT_DIRECTOR_DRAWS_POSTS_FOR`.
 - A model call's text may be **shown live** when a rules row lets its
   trajectory stream and the newest `driver-process-serving` entry of the

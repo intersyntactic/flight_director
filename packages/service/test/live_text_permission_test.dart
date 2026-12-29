@@ -15,7 +15,13 @@ import 'package:is_action_vocabulary/is_action_vocabulary.dart'
 import 'package:is_agent_loop_entries/is_agent_loop_entries.dart';
 import 'package:is_content_id/is_content_id.dart' show ObjectId;
 import 'package:is_conversation_vocabulary/is_conversation_vocabulary.dart'
-    show LiveTextOutcome, PostShape, ReplacedLiveTexts;
+    show
+        ApprovalCardShape,
+        LiveTextOutcome,
+        LiveTextShape,
+        OrdinaryPostShape,
+        PostShape,
+        ReplacedLiveTexts;
 import 'package:is_driver_unit_take_loop/is_driver_unit_take_loop.dart'
     show
         DriverProcessStopped,
@@ -58,26 +64,22 @@ const _shapeJson = <String, Object?>{
   'platform': 'teams',
   'driver': 'xflow-driver',
   'toConversation': {'pinned': 'conversation'},
-  'escapeTables': {'plain': <String, Object?>{}},
-  'templates': {
+  'liveText': {
     'body': {
       'object': {
         'text': {
-          'text': {
-            'escape': 'plain',
-            'maxLength': 1000,
-            'nonEmpty': false,
-            'source': 'post',
-          },
+          'place': {'name': 'text', 'takes': 'text', 'mayBeLeftOut': false},
         },
       },
     },
   },
-  'body': 'body',
-  'maxRequestsPerPost': 1,
 };
 
-final _shape = PostShape.fromJson(JsonValue.parse(_shapeJson));
+final _shape = switch (PostShape.fromJson(JsonValue.parse(_shapeJson))) {
+  final LiveTextShape shape => shape,
+  OrdinaryPostShape() ||
+  ApprovalCardShape() => throw StateError('not live text'),
+};
 
 /// Keeps every entry sent, as the logbook would store it, and refuses a live
 /// text permission with [refusal] when there is one.

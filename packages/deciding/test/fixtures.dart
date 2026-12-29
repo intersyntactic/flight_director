@@ -184,48 +184,71 @@ final postEndpoint = PostEndpoint.of(PlatformName.parse('teams')!, {
   conversationPin: 'c',
 })!;
 
-/// A post shape whose driver is [driver], sent as web requests to Teams, or
-/// handed to the pinned conversation when [toConversation]. Its one body
-/// holds each of [body]'s nodes.
-PostShape shapeFor(
+/// The delivery of a shape carried by [driver]: web requests to Teams, or
+/// bodies to the pinned conversation when [toConversation].
+Map<String, Object?> _carriedBy(
   String driver, {
-  bool toConversation = false,
-  required Map<String, Object?> body,
-}) => PostShape.fromJson(
-  JsonValue.parse({
-    'platform': 'teams',
-    'driver': driver,
-    if (toConversation)
-      'toConversation': {'pinned': 'conversation'}
-    else
-      'webRequests': {
-        'address': {
-          'base': {'literal': 'https://smba.trafficmanager.net/v3/'},
-          'segments': [
-            {'literal': 'conversations'},
-            {'pinned': 'conversation'},
-            {'literal': 'activities'},
-          ],
-        },
-        'response': jsonDecode(jsonEncode(teamsReadingRule.toJson())),
+  required bool toConversation,
+}) => {
+  'platform': 'teams',
+  'driver': driver,
+  if (toConversation)
+    'toConversation': {'pinned': 'conversation'}
+  else
+    'webRequests': {
+      'address': {
+        'base': {'literal': 'https://smba.trafficmanager.net/v3/'},
+        'segments': [
+          {'literal': 'conversations'},
+          {'pinned': 'conversation'},
+          {'literal': 'activities'},
+        ],
       },
-    'escapeTables': {'plain': <String, Object?>{}},
-    'templates': {
-      'body': {'object': body},
+      'response': jsonDecode(jsonEncode(teamsReadingRule.toJson())),
     },
-    'body': 'body',
-    'maxRequestsPerPost': 1,
-  }),
-);
+};
 
-/// A text slot cut from [source].
-Map<String, Object?> textFrom(String source) => {
-  'text': {
-    'escape': 'plain',
-    'maxLength': 200,
-    'nonEmpty': true,
-    'source': source,
-  },
+/// A place named `text`, which takes text.
+const _textPlace = {
+  'place': {'name': 'text', 'takes': 'text', 'mayBeLeftOut': false},
+};
+
+/// The shape of a post through [driver]: one message, whose `kind` is fixed
+/// and whose `text` its connector fills.
+OrdinaryPostShape postShapeFor(String driver, {bool toConversation = false}) =>
+    switch (PostShape.fromJson(
+      JsonValue.parse({
+        ..._carriedBy(driver, toConversation: toConversation),
+        'post': {
+          'body': {
+            'object': {
+              'kind': {'fixed': 'posted'},
+              'text': _textPlace,
+            },
+          },
+          'maxRequestsPerPost': 1,
+        },
+      }),
+    )) {
+      final OrdinaryPostShape shape => shape,
+      ApprovalCardShape() || LiveTextShape() => throw StateError('not a post'),
+    };
+
+/// The shape live text goes to the pinned conversation in, through xflow's
+/// driver.
+final liveTextShape = switch (PostShape.fromJson(
+  JsonValue.parse({
+    ..._carriedBy('xflow-driver', toConversation: true),
+    'liveText': {
+      'body': {
+        'object': {'text': _textPlace},
+      },
+    },
+  }),
+)) {
+  final LiveTextShape shape => shape,
+  OrdinaryPostShape() ||
+  ApprovalCardShape() => throw StateError('not live text'),
 };
 
 /// The conversation every trajectory in these tests that posts is on.
@@ -236,25 +259,25 @@ final TrajectoryAddress teamsAddress = (
 );
 
 /// The shape a post goes through the web driver in.
-final webShape = shapeFor('web-driver', body: {'text': textFrom('post')});
+final webShape = postShapeFor('web-driver');
 
 /// The shape a post goes to its conversation through xflow's driver in.
-final xflowShape = shapeFor(
-  'xflow-driver',
-  toConversation: true,
-  body: {'text': textFrom('post')},
-);
+final xflowShape = postShapeFor('xflow-driver', toConversation: true);
 
-/// A connector's drawing on the trajectory [on], of one body for each of
-/// [texts].
-DrawnPost drawingOf(List<String> texts, {String on = 'started root'}) =>
-    DrawnPost.of(
-      trajectory: idOf(on),
-      drawingRequest: fixtureEntryId('the drawing request'),
-      bodies: [
-        for (final text in texts) JsonObject.of({'text': text}),
-      ],
-    )!;
+/// A connector's drawing on the trajectory [on], of one message for each of
+/// [texts], in the place named [place].
+DrawnPost drawingOf(
+  List<String> texts, {
+  String on = 'started root',
+  String place = 'text',
+}) => DrawnPost.of(
+  trajectory: idOf(on),
+  drawingRequest: fixtureEntryId('the drawing request'),
+  contents: [
+    for (final text in texts)
+      MessageContents.fromJson(JsonValue.parse({place: text})),
+  ],
+)!;
 
 /// An okay from a person a row names.
 final byPerson = AllowedByPerson(

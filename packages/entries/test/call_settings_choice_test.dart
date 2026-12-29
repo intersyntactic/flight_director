@@ -32,7 +32,7 @@ final allowedChoice = FlightDirectorAllowedCallSettingsChoice(
   choice: fixtureEntryId('a settings choice'),
   chooser: ActorId.parse('teams:t/hart')!,
   person: PersonName.parse('hart')!,
-  row: everyoneSonnet,
+  rows: {everyoneSonnet},
   rules: rules,
   settings: opus,
   effortChosen: Effort.high,
@@ -60,7 +60,18 @@ void main() {
       ('effortChosen', null, 'allowedChoice.effortChosen'),
       ('effortChosen', 'HIGH', 'allowedChoice.effortChosen: not an effort'),
       ('chooser', 'no colon', 'allowedChoice.chooser: not an actor'),
-      ('row', '', 'allowedChoice.row: not a rule name'),
+      ('rows', <Object?>[], 'allowedChoice.rows: no rule name'),
+      ('rows', [''], 'allowedChoice.rows[0]: not a rule name'),
+      (
+        'rows',
+        ['b', 'a'],
+        'allowedChoice.rows[1]: not the next rule name in order',
+      ),
+      (
+        'rows',
+        ['a', 'a'],
+        'allowedChoice.rows[1]: not the next rule name in order',
+      ),
       ('settings', {'model': 'claude-opus-5-5'}, 'allowedChoice.settings'),
       ('extra', 1, 'allowedChoice: carries a key not expected here'),
     ]) {
@@ -171,7 +182,7 @@ void main() {
         {
           'chooserIsOnNoList': {'rules': rules.hex, 'extra': 1},
         },
-        'refusedChoice.reason.chooserIsOnNoList: carries a key not expected here',
+        'refusedChoice.reason.chooserIsOnNoList{0}: not one of "rules"',
       ),
       ('extra', 1, 'refusedChoice: carries a key not expected here'),
       // What was read is never quoted back.

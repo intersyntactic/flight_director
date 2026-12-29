@@ -187,7 +187,7 @@ FlightDirectorDecisionOnAction decide(
 );
 
 /// A post granted in [shape] as [drawn].
-GrantPost grantOf(DrawnPost drawn, {PostShape? shape}) =>
+GrantPost grantOf(DrawnPost drawn, {OrdinaryPostShape? shape}) =>
     GrantPost(shape: shape ?? webShape, account: hart, drawn: drawn, by: byRow);
 
 /// One proposal of each case.
@@ -747,19 +747,18 @@ void main() {
     }
   });
 
-  test('a post keeps the content its proposal held, the endpoint on record '
-      "and the ruling's account and row", () {
+  test("a post goes to the endpoint on record, as the ruling's account, by "
+      'its row', () {
     final post =
         decide(proposalOf(PostAction(content), at: teamsAddress)).decision
             as AllowedPost; // cast-ok: a post decided granting
-    expect(post.granted.content, content);
     expect(post.granted.to, same(postEndpoint));
     expect(post.granted.asAccount, hart);
     expect(post.by, byRow);
   });
 
   test('a post goes to the driver its shape names', () {
-    for (final (shape, driver) in <(PostShape, Driver)>[
+    for (final (shape, driver) in <(OrdinaryPostShape, Driver)>[
       (webShape, WebDriver.web),
       (xflowShape, XflowDriver.xflow),
     ]) {
@@ -1213,8 +1212,8 @@ void main() {
     expect(refusals, everyElement(isNot(contains('SENTINEL'))));
   });
 
-  test('a recorded post whose drawing was changed is refused, never repeating '
-      'what it held', () {
+  test('a recorded post whose drawing no longer fits its shape is refused, '
+      'never repeating what it held', () {
     final post = decide(proposalOf(PostAction(content), at: teamsAddress));
     final postCase =
         decisionJson(post)['post']!
@@ -1226,11 +1225,11 @@ void main() {
     for (final changed in <Object?>[
       {
         ...drawn,
-        'bodies': [
-          {'text': 'marker-SENTINEL'},
+        'contents': [
+          {'marker-SENTINEL': 'done'},
         ],
       },
-      {...drawn, 'bodies': <Object?>[]},
+      {...drawn, 'contents': <Object?>[]},
       'marker-SENTINEL',
     ]) {
       expect(
@@ -1322,7 +1321,8 @@ void main() {
       NoModelDriverForAccount(sonnet.account),
       const RedirectRuleDoesNotFit(),
       const DrawingDoesNotFitShape(),
-      PostTooLongForShape.of(maxMessages: 1, maxUnitsPerMessage: 200)!,
+      PostTakesTooManyMessages.of(wouldTake: 140, limit: 20)!,
+      PostTooLong.of(length: 100001, limit: 100000)!,
       ShapeNotDrawnByConnector(webShape.id),
       NoRowCovers(rules: rules),
       HopsSpent(spentAt: admission),
@@ -1414,20 +1414,7 @@ void main() {
         ),
       ).decision;
       final grant = LiveTextGrant.of(
-        shape: shapeFor(
-          'xflow-driver',
-          toConversation: true,
-          body: {
-            'text': {
-              'text': {
-                'escape': 'plain',
-                'maxLength': 200,
-                'nonEmpty': false,
-                'source': 'post',
-              },
-            },
-          },
-        ),
+        shape: liveTextShape,
         to: postEndpoint,
         asAccount: hart,
         by: byRow,
@@ -1695,9 +1682,10 @@ void main() {
       'decided.decision: not a case',
       'decided.decision.read: carries a key not expected here',
       'decided.decision.read: carries a key not expected here',
-      'decided.decision.read.by: not a case',
-      'decided.decision.why: not a case',
-      'decided.decision.why.mayHaveRunBefore.target: not a case',
+      'decided.decision.read.by: not a case this code knows',
+      'decided.decision.why: not a case this code knows',
+      'decided.decision.why.mayHaveRunBefore.target: not a case that is a '
+          'word alone',
       'decided.decision.model.granted: not a case',
       'decided.decision.model.granted: not a case',
       'decided.decision.action: `action.action` is not one of `read`, '
@@ -1819,7 +1807,7 @@ void main() {
             teams,
             conversation,
             hart,
-            '{"text":"done"}',
+            '{"kind":"posted","text":"done"}',
             const FollowsNoRedirect(),
           ),
         ],
@@ -1967,11 +1955,11 @@ void main() {
     });
   });
 
-  test('a drawing that does not fit the proposal it is for is a recorded '
-      'deny', () {
+  test('contents its shape has no place for, too many messages, or another '
+      "trajectory's drawing are a recorded deny", () {
     for (final (drawn, why) in [
-      (drawingOf(['something else']), 'words the agent never proposed'),
-      (drawingOf(['done and more']), 'words added to the proposal'),
+      (drawingOf(['done'], place: 'kind'), "a fixed setting's name"),
+      (drawingOf(['done'], place: 'conversation'), 'where the post goes'),
       (drawingOf(['done', 'done']), 'more messages than the shape allows'),
       (drawingOf(['done'], on: 'another root'), "another trajectory's drawing"),
     ]) {
@@ -1988,6 +1976,22 @@ void main() {
         reason: why,
       );
     }
+  });
+
+  test("a post's wording is its connector's: nothing compares it with the "
+      "agent's", () {
+    final d = decide(
+      proposalOf(PostAction(content), at: teamsAddress),
+      post: grantOf(drawingOf(['laid out another way'])),
+    );
+    expect(switch (throughBody(d).decision) {
+      AllowedPost(:final granted) => switch (granted.sending) {
+        PostSentAsWebRequests(:final requests) =>
+          requests.single.proposed.body?.text,
+        PostBodiesToConversation() => null,
+      },
+      _ => null,
+    }, '{"kind":"posted","text":"laid out another way"}');
   });
 
   test('an allow no rule governs writes no by, and reads back as null', () {

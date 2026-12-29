@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:math' show max, min;
 import 'dart:typed_data';
 
 import 'package:async/async.dart' show StreamGroup;
@@ -22,23 +21,14 @@ import 'package:is_content_id/is_content_id.dart' show ObjectId;
 import 'package:is_conversation_vocabulary/is_conversation_vocabulary.dart'
     show
         AnswerToDrawingRequest,
-        BodyNode,
-        CardSecretNode,
+        DrawnApprovalCard,
         DrawnPost,
-        ListInOrderNode,
-        ListNode,
-        LiteralNode,
-        ObjectNode,
-        PinnedNode,
+        OrdinaryPostShape,
         PlatformName,
-        PostShape,
         RefusedToDraw,
-        StreamPositionNode,
-        TemplateName,
-        TemplateNode,
-        TextNode,
-        TextSource,
-        TrajectoryNode,
+        TooLong,
+        TooManyMessages,
+        UnknownShape,
         WhyNotDrawn;
 import 'package:is_deck_chief_entries/is_deck_chief_entries.dart'
     show UsersAssignedToTrajectory;
@@ -469,13 +459,13 @@ TrajectoryAddress _addressOf(
 
 /// The ruling on a post granted by [grant] and asked to be drawn in [asked],
 /// from [answer], its connector's answer in [answerEntry]; null when that
-/// didn't read. Deciding checks what was drawn against [grant]'s shape.
+/// didn't read. Deciding fills [grant]'s shape with what was drawn.
 PostRuling _rulingOnAnswer(
   AnswerToDrawingRequest? answer, {
   required EntryId answerEntry,
   required EntryId asked,
   required TrajectoryId trajectory,
-  required PostGrant grant,
+  required PostGrant<OrdinaryPostShape> grant,
 }) {
   final reliedOn = [grant.version, answerEntry];
   if (answer == null) {
@@ -498,70 +488,33 @@ PostRuling _rulingOnAnswer(
       by: AllowedByRow(grant.row, rules: grant.version),
       reliedOn: reliedOn,
     ),
-    RefusedToDraw(:final why) => Refuse(switch (why) {
-      WhyNotDrawn.tooLong =>
-        _tooLongFor(grant.shape) ?? const DrawingDoesNotFitShape(),
-      WhyNotDrawn.unknownShape => ShapeNotDrawnByConnector(grant.shape.id),
-    }, reliedOn: reliedOn),
+    RefusedToDraw(:final why) => Refuse(
+      _denialFor(why, grant.shape),
+      reliedOn: reliedOn,
+    ),
+    DrawnApprovalCard() => Refuse(
+      const RefusedByRules('its connector drew an approval card'),
+      reliedOn: reliedOn,
+    ),
   };
 }
 
-/// How long a post in [shape] may be, as the refusal of a longer one; null
-/// when the shape has no room for a post's text.
-///
-/// The shape doesn't say which of its places for a post's text are for a
-/// footer, but a place every message has and must fill isn't one, since a
-/// post may have no footer. The smallest of those counts, so a post within it
-/// fits them all. With none, the largest place does.
-PostTooLongForShape? _tooLongFor(PostShape shape) {
-  final places = [
-    for (final slot in shape.textSlots)
-      if (slot.source == TextSource.post) slot.maxLength,
-  ];
-  if (places.isEmpty) return null;
-  final alwaysFilled = _alwaysFilledIn(shape);
-  return PostTooLongForShape.of(
-    maxMessages: shape.maxRequestsPerPost,
-    maxUnitsPerMessage: alwaysFilled.isEmpty
-        ? places.reduce(max)
-        : alwaysFilled.reduce(min),
-  );
-}
-
-/// The longest text of each place for a post's text that every message of
-/// [shape] has and must fill. A list's items are in every message only when
-/// it has one kind of item and at least one of it.
-List<int> _alwaysFilledIn(PostShape shape) {
-  final found = <int>[];
-  final seen = <TemplateName>{};
-  void walk(BodyNode node) {
-    switch (node) {
-      case TextNode(nonEmpty: true, source: TextSource.post, :final maxLength):
-        found.add(maxLength);
-      case ObjectNode(:final fields):
-        fields.values.forEach(walk);
-      case ListInOrderNode(:final items):
-        for (final name in items) {
-          walk(TemplateNode(name));
-        }
-      case ListNode(items: [final only], min: > 0):
-        walk(TemplateNode(only));
-      case TemplateNode(:final name):
-        if (seen.add(name)) walk(shape.templates[name]!); // PostShape.of has it
-      case TextNode() ||
-          ListNode() ||
-          LiteralNode() ||
-          PinnedNode() ||
-          TrajectoryNode() ||
-          StreamPositionNode() ||
-          CardSecretNode():
-        break;
-    }
-  }
-
-  walk(TemplateNode(shape.body));
-  return found;
-}
+/// Why a connector's refusal [why] to draw a post in [shape] denies it. A
+/// count that isn't over [shape]'s limit is a connector's fault, not the
+/// post's.
+DenialReason _denialFor(WhyNotDrawn why, OrdinaryPostShape shape) =>
+    switch (why) {
+      TooManyMessages(:final messages) =>
+        PostTakesTooManyMessages.of(
+              wouldTake: messages,
+              limit: shape.maxRequestsPerPost,
+            ) ??
+            const DrawingDoesNotFitShape(),
+      TooLong(:final length, :final most) =>
+        PostTooLong.of(length: length, limit: most) ??
+            const DrawingDoesNotFitShape(),
+      UnknownShape() => ShapeNotDrawnByConnector(shape.id),
+    };
 
 Future<void> _delay(Duration duration) => Future<void>.delayed(duration);
 
@@ -1253,7 +1206,7 @@ Future<void> runFlightDirectorService({
       effortChosen: choice.effort,
     )) {
       case ChoiceAllowed(
-        row: final row,
+        rows: final rows,
         person: final person,
         version: final version,
       ):
@@ -1262,7 +1215,7 @@ Future<void> runFlightDirectorService({
           choice: entry,
           chooser: choice.chooser,
           person: person,
-          row: row,
+          rows: rows,
           rules: version,
           settings: choice.settings,
           effortChosen: choice.effort,
@@ -1401,7 +1354,7 @@ Future<void> runFlightDirectorService({
   // What to rule on [action], the post [entry] proposes; null when its
   // drawing is asked for and not here yet, and [entry] is held until it is.
   Future<PostRuling?> rulingOnPost(_Buffered entry, PostAction action) async {
-    final PostGrant grant;
+    final PostGrant<OrdinaryPostShape> grant;
     switch (orNullIfItThrows(
       entry.id,
       () => onPost(entry.trajectory, action),

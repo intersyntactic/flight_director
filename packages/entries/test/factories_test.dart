@@ -369,10 +369,6 @@ void main() {
       expect(allow(postBy('claude-code-driver')), isNull);
     });
 
-    test('never a piece of a model call, which is not a post', () {
-      expect(allow(streamedPiece()), isNull);
-    });
-
     test('a post may be okayed by a person; a card never waits on one', () {
       expect(allow(postBy('web-driver'), by: byPerson), isNotNull);
       expect(allow(approvalCard()), isNotNull);

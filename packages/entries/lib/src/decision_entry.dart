@@ -438,9 +438,9 @@ final class FlightDirectorDecisionOnAction extends FlightDirectorDecisionEntry {
       'allow model call ${call.request.hex} through $driver'
           '${streams ? ', streaming its text' : ''}',
     AllowedPost(:final granted, :final driver) =>
-      'allow ${switch (granted.content) {
-        PostContent() => 'post',
-        ApprovalCardContent() => 'approval card',
+      'allow ${switch (granted) {
+        OrdinaryPostGrant() => 'post',
+        ApprovalCardGrant() => 'approval card',
       }} as ${granted.asAccount.name} through $driver',
     Deny(:final action, :final why) => 'deny ${_actionName(action)}: $why',
   };
