@@ -1,0 +1,258 @@
+/// The approval cards on one trajectory: which are open, which press
+/// answers one, and what an approval lets through. It reads no logbook, no
+/// clock and no rules; the service tells it what happened and asks it.
+library;
+
+import 'package:is_content_id/is_content_id.dart' show ObjectId;
+import 'package:is_conversation_vocabulary/is_conversation_vocabulary.dart'
+    show ApprovalCardSecretSha256, ApprovalCardSecrets, ServerAssignedMessageId;
+import 'package:is_docking_station_entries/trajectory_followers.dart'
+    show ShownMessageVerdictKind;
+import 'package:is_flight_director_entries/is_flight_director_entries.dart'
+    show
+        ApprovalCardClosed,
+        CardApproved,
+        CardRefused,
+        CardTimedOut,
+        HowApprovalCardClosed;
+import 'package:is_node_vocabulary/is_node_vocabulary.dart'
+    show ActorId, EntryId, PersonName, TrajectoryId;
+
+/// A press on a button of a message the agent posted, as the docking
+/// station admitted it: [from] pressed the button for [verdict] on the
+/// message [on], in the event [event], and the button carried a secret whose
+/// sha256 is [secret].
+typedef PressOnMessage = ({
+  ObjectId event,
+  ActorId from,
+  ServerAssignedMessageId on,
+  ApprovalCardSecretSha256 secret,
+  ShownMessageVerdictKind verdict,
+});
+
+/// What came of asking a person about an action, for a proposal of it.
+sealed class ApprovalOfAction {
+  const ApprovalOfAction();
+}
+
+/// Nobody was asked: the proposal has no card, or its card was never posted.
+final class NobodyAsked extends ApprovalOfAction {
+  const NobodyAsked();
+}
+
+/// Its card is open, and nobody whose answer counts has answered.
+final class WaitingForAnswer extends ApprovalOfAction {
+  const WaitingForAnswer();
+}
+
+/// [person] approved it, in the flight director's entry [approval], and
+/// nothing has gone out on that approval yet.
+final class Approved extends ApprovalOfAction {
+  const Approved(this.person, {required this.approval});
+
+  final PersonName person;
+  final EntryId approval;
+}
+
+/// [person] refused it, in the flight director's entry [approval].
+final class Refused extends ApprovalOfAction {
+  const Refused(this.person, {required this.approval});
+
+  final PersonName person;
+  final EntryId approval;
+}
+
+/// Its card ran out of time.
+final class AnswerTooLate extends ApprovalOfAction {
+  const AnswerTooLate();
+}
+
+/// Its approval let one action through already.
+final class ApprovalSpent extends ApprovalOfAction {
+  const ApprovalSpent();
+}
+
+/// What would go out is no longer what its card showed, as when the rules
+/// now send it as another account.
+final class NotWhatTheCardShowed extends ApprovalOfAction {
+  const NotWhatTheCardShowed();
+}
+
+/// The approval cards on [trajectory].
+final class ApprovalCards {
+  ApprovalCards(this.trajectory);
+
+  final TrajectoryId trajectory;
+
+  final _cards = <EntryId, _Card>{};
+  final _spent = <EntryId>{};
+
+  /// The presses on messages no card is known to be yet: a press can be
+  /// admitted before the outcome that says which message a card became. The
+  /// oldest go first past [_mostPressesKept].
+  final _early = <PressOnMessage>[];
+  static const _mostPressesKept = 100;
+
+  /// The flight director allowed the card proposed as [card], which asks
+  /// about the action [deniedProposal] first proposed, whose sha256 as the
+  /// card shows it is [action]. Its buttons carry [secrets], and an answer
+  /// counts until [answerBy].
+  void allowed({
+    required EntryId card,
+    required EntryId deniedProposal,
+    required ObjectId action,
+    required ApprovalCardSecrets secrets,
+    required DateTime answerBy,
+  }) {
+    _cards.putIfAbsent(
+      card,
+      () => _Card(
+        id: card,
+        deniedProposal: deniedProposal,
+        action: action,
+        approve: secrets.approve.sha256,
+        refuse: secrets.refuse.sha256,
+        answerBy: answerBy,
+      ),
+    );
+  }
+
+  /// The card proposed as [card] was posted as the message [as]. The presses
+  /// on that message that came before this are to be asked about with
+  /// [answerTo] now, in order.
+  List<PressOnMessage> posted(
+    EntryId card, {
+    required ServerAssignedMessageId as,
+  }) {
+    final known = _cards[card];
+    if (known == null || known.message != null) return const [];
+    known.message = as;
+    final waiting = [
+      for (final press in _early)
+        if (press.on == as) press,
+    ];
+    _early.removeWhere((press) => press.on == as);
+    return waiting;
+  }
+
+  /// The card proposed as [card] was not posted, so nobody can answer it.
+  void notPosted(EntryId card) => _cards.remove(card);
+
+  /// How [press], at [now], ends the card it was on, for the caller to write
+  /// down; null when it ends none. [mayOkay] says which person whose okay
+  /// the card's action needs an account belongs to, if any.
+  ///
+  /// It ends a card only when the card is open and in time, the secret is
+  /// the one the pressed button carries, and the person may answer. A press
+  /// that does none of that leaves the card open.
+  ApprovalCardClosed? answerTo(
+    PressOnMessage press, {
+    required DateTime now,
+    required PersonName? Function(ActorId from, EntryId deniedProposal) mayOkay,
+  }) {
+    final card = _cards.values.where((c) => c.message == press.on).firstOrNull;
+    if (card == null) {
+      _early.add(press);
+      if (_early.length > _mostPressesKept) _early.removeAt(0);
+      return null;
+    }
+    if (card.end != null || !now.isBefore(card.answerBy)) return null;
+    final carries = switch (press.verdict) {
+      ShownMessageVerdictKind.approved => card.approve,
+      ShownMessageVerdictKind.heldOff => card.refuse,
+    };
+    if (press.secret != carries) return null;
+    final person = mayOkay(press.from, card.deniedProposal);
+    if (person == null) return null;
+    return _closing(card, switch (press.verdict) {
+      ShownMessageVerdictKind.approved => CardApproved(
+        person,
+        press: press.event,
+      ),
+      ShownMessageVerdictKind.heldOff => CardRefused(
+        person,
+        press: press.event,
+      ),
+    });
+  }
+
+  /// The end of the card proposed as [card], for the caller to write down,
+  /// when it is open and its time is up at [now]; null otherwise.
+  ApprovalCardClosed? timeUp(EntryId card, {required DateTime now}) =>
+      switch (_cards[card]) {
+        final card? when card.end == null && !now.isBefore(card.answerBy) =>
+          _closing(card, const CardTimedOut()),
+        _ => null,
+      };
+
+  /// The logbook keeps [end] as [entry]. The first end of a card stands.
+  void closed(ApprovalCardClosed end, {required EntryId entry}) {
+    _cards[end.card]?.end ??= (entry: entry, how: end.how);
+  }
+
+  /// What came of asking about the action first proposed as
+  /// [deniedProposal], for a proposal of it whose sha256 is now [action].
+  ApprovalOfAction approvalOf(
+    EntryId deniedProposal, {
+    required ObjectId action,
+  }) {
+    final card = _cards.values
+        .where((c) => c.deniedProposal == deniedProposal)
+        .firstOrNull;
+    if (card == null) return const NobodyAsked();
+    return switch (card.end) {
+      null when card.action != action => const NotWhatTheCardShowed(),
+      null => const WaitingForAnswer(),
+      (entry: _, how: CardTimedOut()) => const AnswerTooLate(),
+      (:final entry, how: CardRefused(:final person)) => Refused(
+        person,
+        approval: entry,
+      ),
+      (:final entry, how: CardApproved()) when _spent.contains(entry) =>
+        const ApprovalSpent(),
+      (entry: _, how: CardApproved()) when card.action != action =>
+        const NotWhatTheCardShowed(),
+      (:final entry, how: CardApproved(:final person)) => Approved(
+        person,
+        approval: entry,
+      ),
+    };
+  }
+
+  /// Whether a card already asks, or asked, about the action first proposed
+  /// as [deniedProposal].
+  bool asksAbout(EntryId deniedProposal) =>
+      _cards.values.any((c) => c.deniedProposal == deniedProposal);
+
+  /// An action was allowed on [approval], which lets through no other.
+  void spent(EntryId approval) => _spent.add(approval);
+
+  ApprovalCardClosed _closing(_Card card, HowApprovalCardClosed how) =>
+      ApprovalCardClosed(
+        trajectory: trajectory,
+        deniedProposal: card.deniedProposal,
+        card: card.id,
+        action: card.action,
+        how: how,
+      );
+}
+
+final class _Card {
+  _Card({
+    required this.id,
+    required this.deniedProposal,
+    required this.action,
+    required this.approve,
+    required this.refuse,
+    required this.answerBy,
+  });
+
+  final EntryId id;
+  final EntryId deniedProposal;
+  final ObjectId action;
+  final ApprovalCardSecretSha256 approve;
+  final ApprovalCardSecretSha256 refuse;
+  final DateTime answerBy;
+  ServerAssignedMessageId? message;
+  ({EntryId entry, HowApprovalCardClosed how})? end;
+}
