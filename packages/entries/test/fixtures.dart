@@ -224,7 +224,9 @@ OrdinaryPostShape postShapeFor(String driver, {bool toConversation = false}) =>
       }),
     )) {
       final OrdinaryPostShape shape => shape,
-      ApprovalCardShape() || LiveTextShape() => throw StateError('not a post'),
+      ApprovalCardShape() ||
+      LiveTextShape() ||
+      NoticeShape() => throw StateError('not a post'),
     };
 
 /// The shape live text goes to the pinned conversation in, through [driver].
@@ -243,7 +245,8 @@ LiveTextShape liveTextShapeFor(String driver) => switch (PostShape.fromJson(
 )) {
   final LiveTextShape shape => shape,
   OrdinaryPostShape() ||
-  ApprovalCardShape() => throw StateError('not live text'),
+  ApprovalCardShape() ||
+  NoticeShape() => throw StateError('not live text'),
 };
 
 /// The post `done` under a shape carried by [driver].
@@ -284,52 +287,57 @@ final approvalCardShape = switch (PostShape.fromJson(
     ..._carriedBy('web-driver', toConversation: false),
     'approvalCard': {
       'escapeTables': {'plain': <String, Object?>{}},
-      'templates': {
-        'body': {
-          'object': {
-            for (final source in const ['why', 'whatItDoes', 'change'])
-              source: {
-                'text': {
-                  'escape': 'plain',
-                  'maxLength': 200,
-                  'nonEmpty': true,
-                  'source': source,
+      'body': {
+        'object': {
+          'blocks': {
+            'list': [
+              for (final of in const ['whatItDoes', 'change'])
+                {
+                  'eachField': {
+                    'of': of,
+                    'show': [
+                      {'fieldLabel': <String, Object?>{}},
+                      {
+                        'fieldValue': {'escape': 'plain', 'maxLength': 200},
+                      },
+                    ],
+                  },
                 },
+              {
+                'why': {'escape': 'plain', 'maxLength': 200},
               },
-            for (final button in const ['approve', 'refuse'])
-              button: {'cardSecret': button},
+            ],
           },
+          for (final button in const ['approve', 'refuse'])
+            button: {'cardSecret': button},
         },
       },
-      'body': 'body',
     },
   }),
 )) {
   final ApprovalCardShape shape => shape,
-  OrdinaryPostShape() || LiveTextShape() => throw StateError('not a card'),
+  OrdinaryPostShape() ||
+  LiveTextShape() ||
+  NoticeShape() => throw StateError('not a card'),
 };
 
+/// [value] on a card, under [label].
+CardField cardField(String label, String value) =>
+    CardField.of(CardLabel.parse(label)!, value)!;
+
 /// An approval card asking about `opens an issue`.
-ApprovalCardGrant approvalCard() => ApprovalCardGrant.of(
+ApprovalCardGrant approvalCard() => switch (ApprovalCardGrant.of(
   shape: approvalCardShape,
   to: postEndpoint,
   asAccount: hart,
   trajectory: idOf('started root'),
   content: ApprovalCardContent.showing(
     why: PostText.parse('the customer asked')!,
-    whatItDoes: PostText.parse('opens an issue')!,
-    change: PostText.parse('POST /issues')!,
-  ),
-  drawn: DrawnApprovalCard(
-    trajectory: idOf('started root'),
-    drawingRequest: fixtureEntryId('the drawing request'),
-    body: JsonObject.of({
-      'why': 'the customer asked',
-      'whatItDoes': 'opens an issue',
-      'change': 'POST /issues',
-      for (final button in const ['approve', 'refuse'])
-        button: {'cardSecret': button},
-    }),
-  ),
+    whatItDoes: [cardField('Effect', 'opens an issue')],
+    change: [cardField('Request', 'POST /issues')],
+  )!,
   cardSecrets: cardSecrets,
-)!;
+)) {
+  CardGranted(:final grant) => grant,
+  CardNotGranted(:final why) => throw StateError('$why'),
+};

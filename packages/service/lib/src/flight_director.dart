@@ -21,7 +21,6 @@ import 'package:is_content_id/is_content_id.dart' show ObjectId;
 import 'package:is_conversation_vocabulary/is_conversation_vocabulary.dart'
     show
         AnswerToDrawingRequest,
-        DrawnApprovalCard,
         DrawnPost,
         OrdinaryPostShape,
         PlatformName,
@@ -490,10 +489,6 @@ PostRuling _rulingOnAnswer(
     ),
     RefusedToDraw(:final why) => Refuse(
       _denialFor(why, grant.shape),
-      reliedOn: reliedOn,
-    ),
-    DrawnApprovalCard() => Refuse(
-      const RefusedByRules('its connector drew an approval card'),
       reliedOn: reliedOn,
     ),
   };

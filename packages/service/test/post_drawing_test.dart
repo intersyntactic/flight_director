@@ -404,15 +404,6 @@ void main() {
       _deniedSaying('answered for another post'),
     ),
     (
-      'its connector drew an approval card',
-      (request, id) => DrawnApprovalCard(
-        trajectory: request.trajectory,
-        drawingRequest: id,
-        body: JsonObject.of({'text': _textOf(request)}),
-      ).toJson(),
-      _deniedSaying('drew an approval card'),
-    ),
-    (
       "the answer can't be read",
       (request, id) => JsonObject.of({'contents': 'none'}),
       _deniedSaying('could not be read'),

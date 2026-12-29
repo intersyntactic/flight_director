@@ -19,6 +19,7 @@ import 'package:is_conversation_vocabulary/is_conversation_vocabulary.dart'
         ApprovalCardShape,
         LiveTextOutcome,
         LiveTextShape,
+        NoticeShape,
         OrdinaryPostShape,
         PostShape,
         ReplacedLiveTexts;
@@ -78,7 +79,8 @@ const _shapeJson = <String, Object?>{
 final _shape = switch (PostShape.fromJson(JsonValue.parse(_shapeJson))) {
   final LiveTextShape shape => shape,
   OrdinaryPostShape() ||
-  ApprovalCardShape() => throw StateError('not live text'),
+  ApprovalCardShape() ||
+  NoticeShape() => throw StateError('not live text'),
 };
 
 /// Keeps every entry sent, as the logbook would store it, and refuses a live

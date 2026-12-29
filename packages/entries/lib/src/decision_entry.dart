@@ -441,6 +441,7 @@ final class FlightDirectorDecisionOnAction extends FlightDirectorDecisionEntry {
       'allow ${switch (granted) {
         OrdinaryPostGrant() => 'post',
         ApprovalCardGrant() => 'approval card',
+        NoticeGrant() => 'notice of a refusal',
       }} as ${granted.asAccount.name} through $driver',
     Deny(:final action, :final why) => 'deny ${_actionName(action)}: $why',
   };

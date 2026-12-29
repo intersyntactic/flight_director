@@ -231,7 +231,9 @@ OrdinaryPostShape postShapeFor(String driver, {bool toConversation = false}) =>
       }),
     )) {
       final OrdinaryPostShape shape => shape,
-      ApprovalCardShape() || LiveTextShape() => throw StateError('not a post'),
+      ApprovalCardShape() ||
+      LiveTextShape() ||
+      NoticeShape() => throw StateError('not a post'),
     };
 
 /// The shape live text goes to the pinned conversation in, through xflow's
@@ -248,7 +250,8 @@ final liveTextShape = switch (PostShape.fromJson(
 )) {
   final LiveTextShape shape => shape,
   OrdinaryPostShape() ||
-  ApprovalCardShape() => throw StateError('not live text'),
+  ApprovalCardShape() ||
+  NoticeShape() => throw StateError('not live text'),
 };
 
 /// The conversation every trajectory in these tests that posts is on.
