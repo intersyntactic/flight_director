@@ -20,7 +20,7 @@ FlightDirectorDecisionOnAction _decision(String name) =>
     eachCase().firstWhere((c) => c.$1 == name).$2;
 
 final _streaming = _decision('model call streaming its text');
-final _grant = liveTextThrough('xflow-driver', toConversation: true)!;
+final _grant = liveTextThrough('xflow-driver')!;
 final _permission = LiveTextPermission.of(
   _streaming,
   call: _call,
@@ -45,47 +45,46 @@ Uint8List _changed(
 }
 
 void main() {
-  group('live text goes only in a shape one driver can draw from data', () {
-    test('the driver its shape names', () {
-      expect(liveTextThrough('web-driver')!.driver, WebDriver.web);
+  group('live text goes only', () {
+    test('through the driver its shape names', () {
       expect(_grant.driver, XflowDriver.xflow);
     });
 
-    test('never one that sends posts another way, or none', () {
-      expect(liveTextThrough('xflow-driver'), isNull);
+    test('through a driver that hands bodies to a conversation', () {
+      expect(liveTextThrough('web-driver'), isNull);
       expect(liveTextThrough('claude-code-driver'), isNull);
     });
 
-    test('never to an endpoint its shape is not for', () {
+    test('to an endpoint its shape is for', () {
       for (final to in [
         PostEndpoint.of(PlatformName.parse('slack')!, {conversationPin: 'c'})!,
         PostEndpoint.of(PlatformName.parse('teams')!, {
           PinName.parse('channel')!: 'c',
         })!,
       ]) {
-        expect(liveTextThrough('web-driver', to: to), isNull);
+        expect(liveTextThrough('xflow-driver', to: to), isNull);
       }
     });
+  });
 
-    for (final (name, body) in <(String, Map<String, Object?>)>[
-      ("can't hold an empty text", {'text': liveTextSlot(nonEmpty: true)}),
-      (
-        'holds no text',
-        {
-          'kind': {'literal': 'end'},
-        },
-      ),
-      (
-        'needs a stream position',
-        {
-          'text': liveTextSlot(),
-          'at': {'streamPosition': <String, Object?>{}},
-        },
-      ),
+  test("a permission under a post's shape or a card's is refused", () {
+    for (final shape in [
+      postShapeFor('xflow-driver', toConversation: true),
+      approvalCardShape,
     ]) {
-      test('never in a shape that $name', () {
-        expect(liveTextThrough('web-driver', body: body), isNull);
-      });
+      expect(
+        () => LiveTextPermission.readForDriver(
+          _changed((json) => json['shape'] = shape.toJson()),
+          XflowDriver.xflow,
+        ),
+        throwsA(
+          isA<FormatException>().having(
+            (e) => e.message,
+            'message',
+            contains('not a live text shape'),
+          ),
+        ),
+      );
     }
   });
 

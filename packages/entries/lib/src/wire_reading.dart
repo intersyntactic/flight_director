@@ -19,7 +19,7 @@ Decision _decisionFromJson(
     _noNulls(field, json, keys);
     return Deny._(
       _actionFromJson(json.object('action'), '$field.action'),
-      DenialReason.fromJson(json.raw('why'), '$field.why'),
+      DenialReason.fromJson(json.value('why')),
       _reliedOnFromJson(json, field),
     );
   }),
@@ -65,10 +65,9 @@ Allow<Object> _allowFromJson(
     T driverOf<T extends Driver>(T? driver) =>
         driver ??
         (throw FormatException('$at: addressed to a driver not of its kind'));
-    AllowedByRowOrPerson? rowOrPerson(String part) => switch (json.raw(part)) {
-      null => null,
-      final by => _rowOrPersonRequired(by, '$at.$part'),
-    };
+    AllowedByRowOrPerson? rowOrPerson() => json.has('by')
+        ? _rowOrPersonRequired(json.value('by'), '$at.by')
+        : null;
     switch (kind) {
       case _AllowCase.read || _AllowCase.readBytes:
         exactly(const {'path', 'by', 'reliedOn'});
@@ -80,14 +79,14 @@ Allow<Object> _allowFromJson(
         return kind == _AllowCase.read
             ? AllowedRead._(
                 path,
-                by: rowOrPerson('by'),
+                by: rowOrPerson(),
                 driver: driver,
                 validUntil: validUntil,
                 reliedOn: reliedOn,
               )
             : AllowedReadBytes._(
                 path,
-                by: rowOrPerson('by'),
+                by: rowOrPerson(),
                 driver: driver,
                 validUntil: validUntil,
                 reliedOn: reliedOn,
@@ -96,7 +95,7 @@ Allow<Object> _allowFromJson(
         exactly(const {'file', 'by', 'reliedOn'});
         return AllowedWrite._(
           _namingField(FileText.fromJson)(json.raw('file'), '$at.file'),
-          by: rowOrPerson('by'),
+          by: rowOrPerson(),
           driver: driverOf(FileDriver.named(head.driver)),
           validUntil: validUntil,
           reliedOn: reliedOn,
@@ -145,7 +144,7 @@ Allow<Object> _allowFromJson(
                   () => RunTimeLimit.fromJson(json.value('timeLimit')),
                 )
               : null,
-          by: switch (AllowedBy.fromJson(json.raw('by'), '$at.by')) {
+          by: switch (AllowedBy.fromJson(json.value('by'))) {
             final AllowedRunBy by => by,
             AllowedByStartingModel() => throw FormatException(
               '$at.by: not a row, the person or the makeup',
@@ -195,7 +194,7 @@ Allow<Object> _allowFromJson(
                         '$path.sendsBuiltFile',
                       )
                     : null,
-                by: _rowOrPersonRequired(one.raw('by'), '$path.by'),
+                by: _rowOrPersonRequired(one.value('by'), '$path.by'),
               );
             }),
         ];
@@ -212,7 +211,7 @@ Allow<Object> _allowFromJson(
         driverOf(WebDriver.named(head.driver));
         final fetch = WebFetch.fromJson(json.value('request'));
         final redirects = decodeRedirectRule(json.value('redirects'));
-        final by = _rowOrPersonRequired(json.raw('by'), '$at.by');
+        final by = _rowOrPersonRequired(json.value('by'), '$at.by');
         // A fetch to a file is granted under the row's cap on the file and
         // the suit it saves into, never under a keep rule, and the other
         // way round.
@@ -287,7 +286,7 @@ Allow<Object> _allowFromJson(
         exactly(const {'granted', 'by', 'reliedOn'});
         final post = AllowedPost.of(
           GrantToPost.fromJson(json.value('granted')),
-          by: _rowOrPersonRequired(json.raw('by'), '$at.by'),
+          by: _rowOrPersonRequired(json.value('by'), '$at.by'),
           validUntil: validUntil,
           reliedOn: reliedOn,
         );
@@ -318,9 +317,9 @@ enum _AllowCase implements _WireCase {
   bool get bare => false;
 }
 
-/// [raw] as a row or the person, which it must be.
-AllowedByRowOrPerson _rowOrPersonRequired(Object? raw, String field) =>
-    switch (AllowedBy.fromJson(raw, field)) {
+/// [json] as a row or the person, which it must be; [field] is where it is.
+AllowedByRowOrPerson _rowOrPersonRequired(JsonValue json, String field) =>
+    switch (AllowedBy.fromJson(json)) {
       final AllowedByRowOrPerson by => by,
       AllowedByStartingModel() || AllowedByMakeup() => throw FormatException(
         '$field: not a row or the person',
@@ -490,9 +489,28 @@ EntryId _entryId(JsonObject json, String key, String field) =>
     EntryId.parse(_string(json, key, field)) ??
     (throw FormatException('$field.$key: not an entry id'));
 
-RuleName _ruleName(JsonObject json, String key, String field) =>
-    RuleName.parse(_string(json, key, field)) ??
-    (throw FormatException('$field.$key: not a rule name'));
+/// [json]'s `rows` read back as [_ruleNamesToJson] wrote it: one or more rule
+/// names, in order, none twice.
+Set<RuleName> _rows(JsonObject json, String field) {
+  final names = <RuleName>{};
+  String? last;
+  for (final (i, name) in json.list('rows').indexed) {
+    if (name is! String || (last != null && last.compareTo(name) >= 0)) {
+      throw FormatException('$field.rows[$i]: not the next rule name in order');
+    }
+    names.add(
+      RuleName.parse(name) ??
+          (throw FormatException('$field.rows[$i]: not a rule name')),
+    );
+    last = name;
+  }
+  if (names.isEmpty) throw FormatException('$field.rows: no rule name');
+  return Set.unmodifiable(names);
+}
+
+/// [names] in order, so one set is always written as the same bytes.
+List<String> _ruleNamesToJson(Set<RuleName> names) =>
+    [for (final name in names) name.value]..sort();
 
 Effort _effort(JsonObject json, String key, String field) =>
     Effort.parse(_string(json, key, field)) ??

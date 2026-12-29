@@ -1044,5 +1044,97 @@ void main() {
         ),
       );
     });
+
+    group('a settings choice allowed by two rows', () {
+      final chooser = ActorId.parse('teams:t/hart')!;
+      final sam = PersonName.parse('sam')!;
+      final chosen = ModelAndAccount(
+        account: Account.parse('cam-teams')!,
+        model: ModelName.parse('claude-opus-5-5')!,
+      );
+      MayChooseCallSettings row(String name) => MayChooseCallSettings(
+        name: _rule(name),
+        who: const Anyone(),
+        where: const Anywhere(),
+        account: chosen.account,
+        models: const AnyModel(),
+        effort: const AnyEffort(),
+      );
+      RulesVersion version(
+        List<String> rows, {
+        Map<PersonName, Set<ActorId>>? people,
+      }) => RulesVersion(
+        _rulesEntry,
+        RulesTable.of(
+          startingModel: _startingModel,
+          askWhetherToGoOn: AskWhetherToGoOnText.parse('Keep going? {rounds}')!,
+          people: PersonAccounts.of(
+            people ??
+                {
+                  _hart: {chooser},
+                },
+          ),
+          rules: rows.map(row),
+        )!,
+      );
+      CallSettingsGranted settingsUnder(RulesVersion now) {
+        final grants = _grants(version: now)
+          ..noteAllowedCallSettingsChoice(_trajectory, (
+            entry: _admission,
+            allowed: FlightDirectorAllowedCallSettingsChoice(
+              trajectoryId: _trajectory,
+              choice: _admission,
+              chooser: chooser,
+              person: _hart,
+              rows: {_rule('a'), _rule('b')},
+              rules: _rulesEntry,
+              settings: chosen,
+              effortChosen: Effort.high,
+            ),
+          ));
+        final ruling = grants.onModelCall(
+          _trajectory,
+          AskTheModelAction(
+            ModelRequestEntryId(request: fakeEntryId(Uint8List.fromList([1]))),
+          ),
+          EntriesReadFromTrajectory(_trajectory, const []),
+        );
+        return switch (ruling) {
+          GrantModelCall(:final settings) => settings,
+          Refuse(:final reason) => fail('refused: ${reason.why}'),
+        };
+      }
+
+      test('stands while either row does, and names the one that does', () {
+        expect(
+          settingsUnder(version(['b', 'c'])),
+          isA<CallGoesAsChoice>()
+              .having((c) => c.rows, 'rows', {_rule('b')})
+              .having((c) => c.settings, 'settings', chosen),
+        );
+      });
+
+      test('is withdrawn when neither row is left', () {
+        expect(
+          settingsUnder(version(['c'])),
+          isA<CallGoesAsStartingModelAfterWithdrawal>(),
+        );
+      });
+
+      test("is withdrawn when the chooser's account is now another "
+          "person's", () {
+        expect(
+          settingsUnder(
+            version(
+              ['a', 'b'],
+              people: {
+                sam: {chooser},
+              },
+            ),
+          ),
+          isA<CallGoesAsStartingModelAfterWithdrawal>(),
+        );
+      });
+    });
   });
 }

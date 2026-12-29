@@ -23,9 +23,6 @@ sealed class CallSettingsGranted {
   /// The effort it is sent at; null sends none, so the model's own default
   /// applies.
   Effort? get effort;
-
-  /// What let the call through, for its [Allow].
-  AllowedBy get allowedBy;
 }
 
 /// No one has chosen, so the call goes as [settings], the starting model of
@@ -41,37 +38,35 @@ final class CallGoesAsStartingModel extends CallSettingsGranted {
 
   @override
   Effort? get effort => null;
-
-  @override
-  AllowedBy get allowedBy => AllowedByStartingModel(rules: rules);
 }
 
 /// The call goes as the person's newest allowed choice, the flight director's
 /// decision on it written as [decision]: its [settings] at exactly the
-/// [effort] the person chose, under [row] of the rules version written as
-/// [rules], which still covers it.
+/// [effort] the person chose, under the [rows] of the rules version written
+/// as [rules] that still cover it.
 final class CallGoesAsChoice extends CallSettingsGranted {
   const CallGoesAsChoice._(
     this.decision, {
     required this.settings,
     required this.effort,
-    required this.row,
+    required this.rows,
     required this.rules,
   });
 
   /// The call under [allowed], the flight director's decision written as
-  /// [decision], whose row still covers it in the rules version written as
+  /// [decision], which [rows] still cover in the rules version written as
   /// [rules]. Every setting comes from [allowed], so none can disagree with
   /// the choice.
   CallGoesAsChoice.of(
     FlightDirectorAllowedCallSettingsChoice allowed, {
     required EntryId decision,
+    required Set<RuleName> rows,
     required EntryId rules,
   }) : this._(
          decision,
          settings: allowed.settings,
          effort: allowed.effortChosen,
-         row: allowed.row,
+         rows: rows,
          rules: rules,
        );
 
@@ -84,20 +79,17 @@ final class CallGoesAsChoice extends CallSettingsGranted {
   @override
   final Effort effort;
 
-  /// The row that allowed the choice, looked up by name in [rules] rather
-  /// than searched for again.
-  final RuleName row;
+  /// The rows that allowed the choice and still cover it in [rules], never
+  /// empty.
+  final Set<RuleName> rows;
 
   @override
   final EntryId rules;
-
-  @override
-  AllowedBy get allowedBy => AllowedByRow(row, rules: rules);
 }
 
-/// The row that allowed the choice the flight director's decision [withdrawn]
-/// recorded no longer covers it in the rules version written as [rules],
-/// so the call goes as that version's starting model, [settings], at the
+/// No row that allowed the choice the flight director's decision [withdrawn]
+/// recorded still covers it in the rules version written as [rules], or the
+/// account it was made from is now another person's, so the call goes as that version's starting model, [settings], at the
 /// model's own default effort, and the person can be told which choice was
 /// withdrawn.
 final class CallGoesAsStartingModelAfterWithdrawal extends CallSettingsGranted {
@@ -118,28 +110,25 @@ final class CallGoesAsStartingModelAfterWithdrawal extends CallSettingsGranted {
 
   @override
   Effort? get effort => null;
-
-  @override
-  AllowedBy get allowedBy => AllowedByStartingModel(rules: rules);
 }
 
 /// The flight director's decision that the person [chooser] resolves to, [person],
 /// may choose [settings] at [effortChosen] on the trajectory named
-/// [trajectoryId], under the row [row] of the rules version written as
+/// [trajectoryId], under each of the [rows] of the rules version written as
 /// [rules]. It answers the docking station's settings choice written as
 /// [choice]. A choice it refuses changes nothing and is written as an
 /// [FlightDirectorRefusedCallSettingsChoice] instead.
 ///
 /// Every later model call on the trajectory goes as the newest of these
-/// whose row still covers it, checked again against the newest rules at
-/// each call, so a row narrowed after the choice withdraws it.
+/// that one of its rows still covers, checked again against the newest rules
+/// at each call, so narrowing them all after the choice withdraws it.
 final class FlightDirectorAllowedCallSettingsChoice {
   const FlightDirectorAllowedCallSettingsChoice({
     required this.trajectoryId,
     required this.choice,
     required this.chooser,
     required this.person,
-    required this.row,
+    required this.rows,
     required this.rules,
     required this.settings,
     required this.effortChosen,
@@ -161,7 +150,7 @@ final class FlightDirectorAllowedCallSettingsChoice {
       'choice',
       'chooser',
       'person',
-      'row',
+      'rows',
       'rules',
       'settings',
       'effortChosen',
@@ -177,7 +166,7 @@ final class FlightDirectorAllowedCallSettingsChoice {
       person:
           PersonName.parse(json.string('person')) ??
           (throw FormatException('$field.person: not a person')),
-      row: _ruleName(json, 'row', field),
+      rows: _rows(json, field),
       rules: _entryId(json, 'rules', field),
       settings: _settings(json, field),
       effortChosen: _effort(json, 'effortChosen', field),
@@ -195,10 +184,10 @@ final class FlightDirectorAllowedCallSettingsChoice {
   /// Whom [chooser] resolved to on the rules version's people list.
   final PersonName person;
 
-  /// The row that lets [person] choose these settings.
-  final RuleName row;
+  /// Every row that lets [person] choose these settings, never empty.
+  final Set<RuleName> rows;
 
-  /// The rules version [row] was found in.
+  /// The rules version [rows] were found in.
   final EntryId rules;
 
   final ModelAndAccount settings;
@@ -212,7 +201,7 @@ final class FlightDirectorAllowedCallSettingsChoice {
     'choice': choice.hex,
     'chooser': chooser.value,
     'person': person.value,
-    'row': row.value,
+    'rows': _ruleNamesToJson(rows),
     'rules': rules.hex,
     'settings': settings.toJson(),
     'effortChosen': effortChosen.wire,
@@ -255,7 +244,7 @@ final class FlightDirectorRefusedCallSettingsChoice {
       chooser:
           ActorId.parse(json.string('chooser')) ??
           (throw FormatException('$field.chooser: not an actor')),
-      reason: ChoiceRefusal.fromJson(json.raw('reason'), '$field.reason'),
+      reason: ChoiceRefusal.fromJson(json.value('reason')),
     );
   });
 
@@ -349,7 +338,7 @@ Object? _callSettingsToJson(CallSettingsGranted call) => switch (call) {
     :final decision,
     :final settings,
     :final effort,
-    :final row,
+    :final rows,
     :final rules,
   ) =>
     {
@@ -357,7 +346,7 @@ Object? _callSettingsToJson(CallSettingsGranted call) => switch (call) {
         'decision': decision.hex,
         'settings': settings.toJson(),
         'effort': effort.wire,
-        'row': row.value,
+        'rows': _ruleNamesToJson(rows),
         'rules': rules.hex,
       },
     },
@@ -395,14 +384,14 @@ CallSettingsGranted _callSettingsFromJson(Object? raw, String field) {
           'decision',
           'settings',
           'effort',
-          'row',
+          'rows',
           'rules',
         });
         return CallGoesAsChoice._(
           _entryId(body, 'decision', at),
           settings: _settings(body, at),
           effort: _effort(body, 'effort', at),
-          row: _ruleName(body, 'row', at),
+          rows: _rows(body, at),
           rules: _entryId(body, 'rules', at),
         );
       }(),

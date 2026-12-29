@@ -12,7 +12,8 @@
   dependency.
 - **Breaking:** `onTrajectoryStarted` hands over one `TrajectoryAddress`,
   which holds the post endpoint, in place of the two apart.
-- **Breaking:** a post is allowed only as its connector draws it. The
+- **Breaking:** a post is laid out by its connector and addressed by the
+  service, which compares the wording with nothing. The
   service asks with a `DrawingRequest`, waits up to 30 seconds for the
   answer, and decides on it under the rules then in force. `onPost` answers
   a `PostLookup`, and `writeDrawingRequest` is required. Set

@@ -177,77 +177,90 @@ final postEndpoint = PostEndpoint.of(PlatformName.parse('teams')!, {
   conversationPin: 'c',
 })!;
 
-/// A post shape whose driver is [driver], sent as web requests to Teams, or
-/// handed to the pinned conversation when [toConversation]. Its one body
-/// holds each of [body]'s nodes.
-PostShape shapeFor(
+/// The delivery of a shape carried by [driver]: web requests to Teams, or
+/// bodies to the pinned conversation when [toConversation].
+Map<String, Object?> _carriedBy(
   String driver, {
-  bool toConversation = false,
-  required Map<String, Object?> body,
-}) => PostShape.fromJson(
-  JsonValue.parse({
-    'platform': 'teams',
-    'driver': driver,
-    if (toConversation)
-      'toConversation': {'pinned': 'conversation'}
-    else
-      'webRequests': {
-        'address': {
-          'base': {'literal': 'https://smba.trafficmanager.net/v3/'},
-          'segments': [
-            {'literal': 'conversations'},
-            {'pinned': 'conversation'},
-            {'literal': 'activities'},
-          ],
-        },
-        'response': jsonDecode(jsonEncode(teamsReadingRule.toJson())),
+  required bool toConversation,
+}) => {
+  'platform': 'teams',
+  'driver': driver,
+  if (toConversation)
+    'toConversation': {'pinned': 'conversation'}
+  else
+    'webRequests': {
+      'address': {
+        'base': {'literal': 'https://smba.trafficmanager.net/v3/'},
+        'segments': [
+          {'literal': 'conversations'},
+          {'pinned': 'conversation'},
+          {'literal': 'activities'},
+        ],
       },
-    'escapeTables': {'plain': <String, Object?>{}},
-    'templates': {
-      'body': {'object': body},
+      'response': jsonDecode(jsonEncode(teamsReadingRule.toJson())),
     },
-    'body': 'body',
-    'maxRequestsPerPost': 1,
-  }),
-);
+};
 
-/// A text slot cut from [source].
-Map<String, Object?> textFrom(String source) => {
-  'text': {
-    'escape': 'plain',
-    'maxLength': 200,
-    'nonEmpty': true,
-    'source': source,
-  },
+/// A place named `text`, which takes text.
+const _textPlace = {
+  'place': {'name': 'text', 'takes': 'text', 'mayBeLeftOut': false},
+};
+
+/// The shape of a post through [driver]: one message, whose `kind` is fixed
+/// and whose `text` its connector fills.
+OrdinaryPostShape postShapeFor(String driver, {bool toConversation = false}) =>
+    switch (PostShape.fromJson(
+      JsonValue.parse({
+        ..._carriedBy(driver, toConversation: toConversation),
+        'post': {
+          'body': {
+            'object': {
+              'kind': {'fixed': 'posted'},
+              'text': _textPlace,
+            },
+          },
+          'maxRequestsPerPost': 1,
+        },
+      }),
+    )) {
+      final OrdinaryPostShape shape => shape,
+      ApprovalCardShape() || LiveTextShape() => throw StateError('not a post'),
+    };
+
+/// The shape live text goes to the pinned conversation in, through [driver].
+LiveTextShape liveTextShapeFor(String driver) => switch (PostShape.fromJson(
+  JsonValue.parse({
+    ..._carriedBy(driver, toConversation: true),
+    'liveText': {
+      'body': {
+        'object': {
+          'kind': {'fixed': 'liveText'},
+          'text': _textPlace,
+        },
+      },
+    },
+  }),
+)) {
+  final LiveTextShape shape => shape,
+  OrdinaryPostShape() ||
+  ApprovalCardShape() => throw StateError('not live text'),
 };
 
 /// The post `done` under a shape carried by [driver].
-GrantToPost postBy(String driver, {bool toConversation = false}) => _granted(
-  shapeFor(
-    driver,
-    toConversation: toConversation,
-    body: {'text': textFrom('post')},
-  ),
-  PostContent(text: PostText.parse('done')!),
-  {'text': 'done'},
-);
-
-/// A piece of a model call's text, at its place in the stream.
-GrantToPost streamedPiece() {
-  final position = StreamPosition.of(fixtureEntryId('a model call'), 0)!;
-  return _granted(
-    shapeFor(
-      'web-driver',
-      body: {
-        'text': textFrom('post'),
-        'at': {'streamPosition': <String, Object?>{}},
-      },
-    ),
-    PostContent(text: PostText.parse('done')!),
-    {'text': 'done', 'at': jsonDecode(jsonEncode(position.toJson()))},
-    streamPosition: position,
-  );
-}
+OrdinaryPostGrant postBy(String driver, {bool toConversation = false}) =>
+    OrdinaryPostGrant.of(
+      shape: postShapeFor(driver, toConversation: toConversation),
+      to: postEndpoint,
+      asAccount: hart,
+      trajectory: idOf('started root'),
+      drawn: DrawnPost.of(
+        trajectory: idOf('started root'),
+        drawingRequest: fixtureEntryId('the drawing request'),
+        contents: [
+          MessageContents.fromJson(JsonValue.parse({'text': 'done'})),
+        ],
+      )!,
+    )!;
 
 /// The two secrets [approvalCard] carries, one for each button.
 final cardSecrets = ApprovalCardSecrets.of(
@@ -255,77 +268,68 @@ final cardSecrets = ApprovalCardSecrets.of(
   refuse: ApprovalCardSecret.ofBytes(List.filled(32, 2))!,
 )!;
 
-/// What lets a model call's text be shown live through [driver] to [to],
-/// each message holding [body]; null when it can't.
-LiveTextGrant? liveTextThrough(
-  String driver, {
-  bool toConversation = false,
-  PostEndpoint? to,
-  Map<String, Object?>? body,
-}) => LiveTextGrant.of(
-  shape: shapeFor(
-    driver,
-    toConversation: toConversation,
-    body: body ?? {'text': liveTextSlot()},
-  ),
-  to: to ?? postEndpoint,
-  asAccount: hart,
-  by: byRow,
-);
+/// What lets a model call's text be shown live through [driver] to [to];
+/// null when it can't.
+LiveTextGrant? liveTextThrough(String driver, {PostEndpoint? to}) =>
+    LiveTextGrant.of(
+      shape: liveTextShapeFor(driver),
+      to: to ?? postEndpoint,
+      asAccount: hart,
+      by: byRow,
+    );
 
-/// A slot for the whole reply so far, which may be empty unless [nonEmpty].
-Map<String, Object?> liveTextSlot({bool nonEmpty = false}) => {
-  'text': {
-    'escape': 'plain',
-    'maxLength': 200,
-    'nonEmpty': nonEmpty,
-    'source': 'post',
-  },
+/// The shape of [approvalCard].
+final approvalCardShape = switch (PostShape.fromJson(
+  JsonValue.parse({
+    ..._carriedBy('web-driver', toConversation: false),
+    'approvalCard': {
+      'escapeTables': {'plain': <String, Object?>{}},
+      'templates': {
+        'body': {
+          'object': {
+            for (final source in const ['why', 'whatItDoes', 'change'])
+              source: {
+                'text': {
+                  'escape': 'plain',
+                  'maxLength': 200,
+                  'nonEmpty': true,
+                  'source': source,
+                },
+              },
+            for (final button in const ['approve', 'refuse'])
+              button: {'cardSecret': button},
+          },
+        },
+      },
+      'body': 'body',
+    },
+  }),
+)) {
+  final ApprovalCardShape shape => shape,
+  OrdinaryPostShape() || LiveTextShape() => throw StateError('not a card'),
 };
 
 /// An approval card asking about `opens an issue`.
-GrantToPost approvalCard() => _granted(
-  shapeFor(
-    'web-driver',
-    body: {
-      for (final source in const ['why', 'whatItDoes', 'change'])
-        source: textFrom(source),
-      for (final button in const ['approve', 'refuse'])
-        button: {'cardSecret': button},
-    },
-  ),
-  ApprovalCardContent.showing(
+ApprovalCardGrant approvalCard() => ApprovalCardGrant.of(
+  shape: approvalCardShape,
+  to: postEndpoint,
+  asAccount: hart,
+  trajectory: idOf('started root'),
+  content: ApprovalCardContent.showing(
     why: PostText.parse('the customer asked')!,
     whatItDoes: PostText.parse('opens an issue')!,
     change: PostText.parse('POST /issues')!,
   ),
-  {
-    'why': 'the customer asked',
-    'whatItDoes': 'opens an issue',
-    'change': 'POST /issues',
-    for (final button in const ['approve', 'refuse'])
-      button: {'cardSecret': button},
-  },
-  secrets: cardSecrets,
-);
-
-GrantToPost _granted(
-  PostShape shape,
-  ApprovedText content,
-  Map<String, Object?> body, {
-  StreamPosition? streamPosition,
-  ApprovalCardSecrets? secrets,
-}) => GrantToPost.of(
-  shape: shape,
-  to: postEndpoint,
-  asAccount: hart,
-  trajectory: idOf('started root'),
-  content: content,
-  drawn: DrawnPost.of(
+  drawn: DrawnApprovalCard(
     trajectory: idOf('started root'),
     drawingRequest: fixtureEntryId('the drawing request'),
-    bodies: [JsonObject.of(body)],
-  )!,
-  streamPosition: streamPosition,
-  cardSecrets: secrets,
+    body: JsonObject.of({
+      'why': 'the customer asked',
+      'whatItDoes': 'opens an issue',
+      'change': 'POST /issues',
+      for (final button in const ['approve', 'refuse'])
+        button: {'cardSecret': button},
+    }),
+  ),
+  cardSecrets: cardSecrets,
 )!;

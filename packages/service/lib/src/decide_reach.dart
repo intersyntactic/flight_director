@@ -7,6 +7,8 @@ import 'package:is_action_vocabulary/is_action_vocabulary.dart'
         RunAction,
         WriteAction;
 import 'package:is_content_id/is_content_id.dart' show ObjectId;
+import 'package:is_conversation_vocabulary/is_conversation_vocabulary.dart'
+    show OrdinaryPostShape;
 import 'package:is_driver_unit_take_loop/is_driver_unit_take_loop.dart'
     show UnitRun;
 import 'package:is_flight_director_deciding/is_flight_director_deciding.dart';
@@ -211,7 +213,7 @@ final class GrantsReaches {
 
   /// The row that lets [trajectory] post into its own conversation, in the
   /// shape and as the account that row names. The post is allowed only once
-  /// its connector has drawn it in that shape.
+  /// its connector has drawn contents for that shape's places.
   PostLookup onPost(TrajectoryId trajectory, PostAction action) {
     final rulesVersion = _rulesVersion;
     if (rulesVersion == null) return const PostMayNotGo(Refuse(NoRulesEntry()));
@@ -232,7 +234,7 @@ sealed class PostLookup {
 final class PostMayGo extends PostLookup {
   const PostMayGo(this.grant);
 
-  final PostGrant grant;
+  final PostGrant<OrdinaryPostShape> grant;
 }
 
 /// The post may not go, for [refusal].
@@ -443,7 +445,8 @@ CallSettingsGranted _callSettingsGranted(
       null => null,
       (entry: final entry, allowed: final allowed) => (
         decision: (entry: entry, allowed: allowed),
-        row: allowed.row,
+        rows: allowed.rows,
+        person: allowed.person,
         chooser: allowed.chooser,
         settings: allowed.settings,
         effortChosen: allowed.effortChosen,
@@ -456,9 +459,10 @@ CallSettingsGranted _callSettingsGranted(
       CallGoesAsStartingModel(startingModel, rules: version),
     ChosenUnderRow(
       decision: (entry: final entry, allowed: final allowed),
+      :final rows,
       version: final version,
     ) =>
-      CallGoesAsChoice.of(allowed, decision: entry, rules: version),
+      CallGoesAsChoice.of(allowed, decision: entry, rows: rows, rules: version),
     WithdrawnToStartingModel(
       decision: (entry: final entry, allowed: _),
       version: final version,

@@ -8,44 +8,52 @@ import 'package:test/test.dart';
 import 'fixtures.dart';
 
 void main() {
-  final post = postBy('web-driver');
-  final card = approvalCard();
-
-  DrawingRequest? ask(
-    GrantToPost like, {
-    PostEndpoint? to,
-    ApprovedText? content,
-  }) => DrawingRequest.of(
-    proposal: fixtureEntryId('the proposal'),
-    trajectory: idOf('started root'),
-    shape: like.shape,
-    to: to ?? like.to,
-    content: content ?? like.content,
+  final shape = postShapeFor('web-driver');
+  final content = PostContent(
+    text: PostText.parse('done')!,
+    footer: PostText.parse('1.4s'),
   );
 
-  for (final (name, like) in [('a post', post), ('an approval card', card)]) {
-    test('$name asked for reads back to the same bytes', () {
-      final body = ask(like)!.toEntryBody();
-      final back = DrawingRequest.fromEntryBody(body);
-      expect(back.toEntryBody(), body);
-      expect(back.proposal, fixtureEntryId('the proposal'));
-      expect(back.trajectory, idOf('started root'));
-      expect(back.content, like.content);
-      expect(back.shape, like.shape);
-      expect(back.to, like.to);
-    });
-  }
+  DrawingRequest? ask({PostEndpoint? to}) => DrawingRequest.of(
+    proposal: fixtureEntryId('the proposal'),
+    trajectory: idOf('started root'),
+    shape: shape,
+    to: to ?? postEndpoint,
+    content: content,
+  );
 
-  test("a card is asked for without its buttons' secrets", () {
-    final body = utf8.decode(ask(card)!.toEntryBody());
-    for (final secret in ['01' * 32, '02' * 32]) {
-      expect(body, isNot(contains(secret)));
-    }
+  test('a request reads back to the same bytes', () {
+    final body = ask()!.toEntryBody();
+    final back = DrawingRequest.fromEntryBody(body);
+    expect(back.toEntryBody(), body);
+    expect(back.proposal, fixtureEntryId('the proposal'));
+    expect(back.trajectory, idOf('started root'));
+    expect(back.content, content);
+    expect(back.shape, shape);
+    expect(back.to, postEndpoint);
   });
 
-  test('text of one kind is never asked for under a shape for the other', () {
-    expect(ask(post, content: card.content), isNull);
-    expect(ask(card, content: post.content), isNull);
+  test("one under a card's shape or live text's is refused", () {
+    final text = utf8.decode(ask()!.toEntryBody());
+    for (final other in [approvalCardShape, liveTextShapeFor('xflow-driver')]) {
+      expect(
+        () => DrawingRequest.fromEntryBody(
+          utf8.encode(
+            text.replaceFirst(
+              jsonEncode(shape.toJson()),
+              jsonEncode(other.toJson()),
+            ),
+          ),
+        ),
+        throwsA(
+          isA<FormatException>().having(
+            (e) => e.message,
+            'message',
+            contains("not a post's shape"),
+          ),
+        ),
+      );
+    }
   });
 
   test('nothing is asked for an endpoint its shape is not for', () {
@@ -55,12 +63,12 @@ void main() {
     final otherValues = PostEndpoint.of(PlatformName.parse('teams')!, {
       PinName.parse('channel')!: 'c',
     })!;
-    expect(ask(post, to: otherPlatform), isNull);
-    expect(ask(post, to: otherValues), isNull);
+    expect(ask(to: otherPlatform), isNull);
+    expect(ask(to: otherValues), isNull);
   });
 
   test('a body with a key it does not write is refused', () {
-    final text = utf8.decode(ask(post)!.toEntryBody());
+    final text = utf8.decode(ask()!.toEntryBody());
     final more = text.replaceFirst('{', '{"secret":"x",');
     expect(
       () => DrawingRequest.fromEntryBody(utf8.encode(more)),
@@ -70,7 +78,7 @@ void main() {
 
   test('each platform has kinds of its own', () {
     PlatformName named(String name) => PlatformName.parse(name)!;
-    expect('${ask(post)!.kind}', 'drawing-request.teams');
+    expect('${ask()!.kind}', 'drawing-request.teams');
     expect(
       '${DrawingRequest.answerKindFor(named('teams'))}',
       'answer-to-drawing-request.teams',

@@ -143,10 +143,12 @@ final class ProposalToDecide implements ReadToDecide {
   /// person, and otherwise [WaitsOn] for one still in flight. A model
   /// call's driver is [modelDriverOf] its settings' account, deployment
   /// data; one no model driver serves is denied with [GrantDoesNotFit],
-  /// since the rules allowed what can't be sent. A post's drawing is checked
-  /// here against this proposal's content and the record's endpoint, by
-  /// [GrantToPost.of]: one that doesn't fit is denied with
-  /// [DrawingDoesNotFitShape], and a trajectory with no endpoint is refused.
+  /// since the rules allowed what can't be sent. A post's messages are
+  /// written here by [OrdinaryPostGrant.of], from the row's shape, the
+  /// record's endpoint and the contents its connector drew, which nobody
+  /// compares with what the agent wrote. Contents for places the shape
+  /// doesn't have are denied with [DrawingDoesNotFitShape], and a trajectory
+  /// with no endpoint is refused.
   /// An approval card is always refused: none can be posted yet.
   ///
   /// [agency] is the flight director's own: a file or program allow goes to
@@ -392,7 +394,7 @@ final class ProposalToDecide implements ReadToDecide {
                   },
                 },
       },
-      PostAction(:final content) => switch (trajectory.at?.postEndpoint) {
+      PostAction() => switch (trajectory.at?.postEndpoint) {
         null => deny(const RefusedByRules('no post endpoint'), const []),
         final to => switch (onPost(action)) {
           Refuse(:final reason, :final reliedOn) => deny(reason, reliedOn),
@@ -403,12 +405,11 @@ final class ProposalToDecide implements ReadToDecide {
             :final by,
             :final reliedOn,
           ) =>
-            switch (GrantToPost.of(
+            switch (OrdinaryPostGrant.of(
               shape: shape,
               to: to,
               asAccount: account,
               trajectory: trajectory.id,
-              content: content,
               drawn: drawn,
             )) {
               null => deny(const DrawingDoesNotFitShape(), reliedOn),
@@ -588,9 +589,10 @@ sealed class PostRuling {
 }
 
 /// A post allowed by the row [by], to go in [shape] as [account], the ones
-/// that row gives a post to the trajectory's endpoint, as [drawn]: the
-/// connector's answer to the flight director's request for this proposal's
-/// drawing, which deciding checks before it allows the post.
+/// that row gives a post to the trajectory's endpoint, with the contents
+/// [drawn] holds: the connector's answer to the flight director's request
+/// for this proposal's drawing. Deciding writes each message from [shape]
+/// and those contents, and checks neither against what the agent wrote.
 final class GrantPost implements PostRuling {
   const GrantPost({
     required this.shape,
@@ -600,7 +602,7 @@ final class GrantPost implements PostRuling {
     this.reliedOn = const [],
   });
 
-  final PostShape shape;
+  final OrdinaryPostShape shape;
   final Account account;
   final DrawnPost drawn;
   final AllowedByRow by;

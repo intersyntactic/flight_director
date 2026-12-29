@@ -88,6 +88,9 @@ Map<String, Object?> rulesTableJson({
   'startingModel': {'account': 'nick-claude-team', 'model': 'claude-opus-5-5'},
   'people': people,
   'postShapes': postShapes,
+  'refusalNotices': const <Object?>[],
+  'replyLengths': const <Object?>[],
+  'noticeLimits': const <Object?>[],
   'rules': rules,
 };
 

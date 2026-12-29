@@ -15,17 +15,15 @@ final class LiveTextGrant {
   });
 
   /// Null unless [shape] names a driver that sends posts the way it says,
-  /// is for [to]'s platform and takes its values, and can be drawn from its
-  /// data alone with one text in it, which may be empty: no list, no stream
-  /// position and no card's text.
+  /// and admits [to].
   static LiveTextGrant? of({
-    required PostShape shape,
+    required LiveTextShape shape,
     required PostEndpoint to,
     required Account asAccount,
     required AllowedByRow by,
   }) {
     final driver = _driverCarrying(shape);
-    if (driver == null || !_drawsAnyText(shape, to)) return null;
+    if (driver == null || !shape.admits(to)) return null;
     return LiveTextGrant._(
       driver: driver,
       shape: shape,
@@ -37,7 +35,7 @@ final class LiveTextGrant {
 
   /// The driver [shape] names, which sends the text on.
   final Driver driver;
-  final PostShape shape;
+  final LiveTextShape shape;
 
   /// The trajectory's own conversation.
   final PostEndpoint to;
@@ -45,22 +43,6 @@ final class LiveTextGrant {
 
   /// The row that allows it.
   final AllowedByRow by;
-}
-
-/// Whether [shape] draws a body for [to] from a text alone, an empty one
-/// too.
-bool _drawsAnyText(PostShape shape, PostEndpoint to) {
-  final slots = shape.textSlots;
-  if (slots.length != 1 || slots.single.nonEmpty) return false;
-  return drawFromShape(
-        shape: shape,
-        to: to,
-        // Which trajectory and which text make no difference to whether it
-        // draws, as long as the text fits.
-        trajectory: TrajectoryId.startedBy(EntryId.parse('0' * 64)!),
-        text: PostText.parse('a')!,
-      ) !=
-      null;
 }
 
 /// The flight director's leave for one driver to show a model call's text
@@ -175,15 +157,20 @@ final class LiveTextPermission extends FlightDirectorDecisionEntry {
     }
     final grant =
         LiveTextGrant.of(
-          shape: _at(
+          shape: switch (_at(
             '$field.shape',
             () => PostShape.fromJson(json.value('shape')),
-          ),
+          )) {
+            final LiveTextShape shape => shape,
+            OrdinaryPostShape() || ApprovalCardShape() => throw FormatException(
+              '$field.shape: not a live text shape',
+            ),
+          },
           to: decodePostEndpoint(json.value('to')),
           asAccount:
               Account.parse(json.string('asAccount')) ??
               (throw FormatException('$field.asAccount: not an account')),
-          by: switch (AllowedBy.fromJson(json.raw('by'), '$field.by')) {
+          by: switch (AllowedBy.fromJson(json.value('by'))) {
             final AllowedByRow row => row,
             AllowedByStartingModel() ||
             AllowedByMakeup() ||
@@ -192,7 +179,7 @@ final class LiveTextPermission extends FlightDirectorDecisionEntry {
             ),
           },
         ) ??
-        (throw FormatException('$field: not a shape live text can go in'));
+        (throw FormatException('$field: not live text its shape can carry'));
     if (grant.driver.name != head.driver) {
       throw FormatException(
         '$field: addressed to a driver its shape does not name',
