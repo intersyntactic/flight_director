@@ -48,6 +48,11 @@ final _teams = PlatformName.parse('teams')!;
 final _requestKind = DrawingRequest.kindFor(_teams);
 final _answerKind = DrawingRequest.answerKindFor(_teams);
 
+/// Another platform posts are drawn for, whose connector's answers these
+/// tests' logbook lets follow a request for [_teams].
+final _slack = PlatformName.parse('slack')!;
+final _slackAnswerKind = DrawingRequest.answerKindFor(_slack);
+
 /// A shape of up to [most] messages, whose `kind` is fixed and whose `text`
 /// its connector fills, handed to the conversation by xflow's driver.
 Map<String, Object?> _shapeJson({int most = 1}) => {
@@ -199,14 +204,18 @@ void main() {
         ?.decision,
   );
 
-  /// Answers [asked] as the connector whose drawing is [draws].
-  Future<void> answer(Entry asked, _Draws draws) => store(
-    logbookEntry(
-      _answerKind,
-      asked.id,
-      jsonBody(draws(DrawingRequest.fromEntryBody(asked.body), asked.entryId)),
-    ),
-  );
+  /// Answers [asked] as the connector whose drawing is [draws], under the
+  /// kind [under] or its own platform's.
+  Future<void> answer(Entry asked, _Draws draws, {SenderWritableKind? under}) =>
+      store(
+        logbookEntry(
+          under ?? _answerKind,
+          asked.id,
+          jsonBody(
+            draws(DrawingRequest.fromEntryBody(asked.body), asked.entryId),
+          ),
+        ),
+      );
 
   /// Runs the service with the production rulings.
   _Running run({
@@ -282,11 +291,15 @@ void main() {
           skippedMalformedEntryKind,
           _requestKind,
           _answerKind,
+          _slackAnswerKind,
         ])
           kind.name,
       ],
       withReadSocket: true,
-      extendsLines: ['${_answerKind.name} ${_requestKind.name}'],
+      extendsLines: [
+        for (final kind in [_answerKind, _slackAnswerKind])
+          '${kind.name} ${_requestKind.name}',
+      ],
       uidOf: (user) => switch (user) {
         _ when user == loopUserNumbered(1).name => UserId.parse(_realUid),
         _ when user == suitNumbered(1).name => UserId.parse(_realUid + 1),
@@ -421,6 +434,15 @@ void main() {
     await answer(asked, _drawsIt);
     await Future<void>.delayed(const Duration(milliseconds: 200));
     expect(ofKind(FlightDirectorDecisionOnAction.kind), hasLength(1));
+  });
+
+  test("another platform's connector can't answer for the one asked", () async {
+    run(
+      drawsPostsFor: {_teams, _slack},
+      drawnWithin: const Duration(milliseconds: 300),
+    );
+    await answer(await request(), _drawsIt, under: _slackAnswerKind);
+    expect(await decision(), _deniedSaying('did not draw it in time'));
   });
 
   test('a post to a platform nothing here draws for is denied, and no '

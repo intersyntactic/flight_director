@@ -773,12 +773,16 @@ sealed class _Due {
   const _Due();
 }
 
-/// The drawing asked for in [request] has taken too long: the post waiting
-/// on it is denied.
-final class _DrawingOverdue extends _Due {
-  const _DrawingOverdue(this.request);
+/// The answer a drawing request waits for: one to [request], under [kind],
+/// which only the request's own platform's connector writes.
+typedef _AnswerAwaited = ({EntryId request, Kind kind});
 
-  final EntryId request;
+/// The drawing asked for has taken too long: the post waiting on its
+/// [answer] is denied.
+final class _DrawingOverdue extends _Due {
+  const _DrawingOverdue(this.answer);
+
+  final _AnswerAwaited answer;
 }
 
 /// An untaken allow on [proposed] whose expiry is due: answered
@@ -1310,14 +1314,14 @@ Future<void> runFlightDirectorService({
         final driver => showsTextLive.containsKey(driver.name),
       };
 
-  // The first answer to each drawing request, by request, kept while its
-  // trajectory has a post waiting to be drawn: a rules change can bring back
-  // the shape an earlier request asked for. A null answer didn't read.
+  // The first answer to each drawing request, kept while its trajectory has
+  // a post waiting to be drawn: a rules change can bring back the shape an
+  // earlier request asked for. A null answer didn't read.
   final drawingAnswers =
-      <EntryId, ({EntryId entry, AnswerToDrawingRequest? answer})>{};
+      <_AnswerAwaited, ({EntryId entry, AnswerToDrawingRequest? answer})>{};
 
-  // The proposal waiting on each drawing request, by request.
-  final awaitingDrawing = <EntryId, _Buffered>{};
+  // The proposal waiting on each answer.
+  final awaitingDrawing = <_AnswerAwaited, _Buffered>{};
 
   final drawingAnswerKinds = {
     for (final platform in drawsPostsFor)
@@ -1393,10 +1397,14 @@ Future<void> runFlightDirectorService({
         RefusedByRules('the logbook could not keep the request to draw it'),
       );
     }
-    final answered = drawingAnswers.remove(asked);
+    final awaited = (
+      request: asked,
+      kind: DrawingRequest.answerKindFor(platform),
+    );
+    final answered = drawingAnswers.remove(awaited);
     if (answered == null) {
-      awaitingDrawing[asked] = entry;
-      dueAfter(drawnWithin, _DrawingOverdue(asked));
+      awaitingDrawing[awaited] = entry;
+      dueAfter(drawnWithin, _DrawingOverdue(awaited));
       return null;
     }
     return orNullIfItThrows<PostRuling>(
@@ -1699,7 +1707,7 @@ Future<void> runFlightDirectorService({
         break;
       }
       if (raw is _DrawingOverdue) {
-        final waiting = awaitingDrawing.remove(raw.request);
+        final waiting = awaitingDrawing.remove(raw.answer);
         if (waiting == null) continue;
         say('${waiting.id.hex}: not drawn in time, denying');
         await consider(
@@ -2237,11 +2245,12 @@ Future<void> runFlightDirectorService({
             // Its message could hold the post's text.
             say('${id.hex}: answer to a drawing request unreadable');
           }
+          final answers = (request: request, kind: kind);
           drawingAnswers.putIfAbsent(
-            request,
+            answers,
             () => (entry: entryId, answer: answer),
           );
-          if (awaitingDrawing.remove(request) case final waiting?) {
+          if (awaitingDrawing.remove(answers) case final waiting?) {
             await consider(waiting);
           }
           if (caughtUp) dropUnneededDrawings();
