@@ -194,6 +194,17 @@ void main() {
     );
   });
 
+  test("a run's card says a file it is given is not shown, and only then", () {
+    expect(
+      _text(_shown(_runOnFile)!.whatItDoes),
+      'Effect: Runs a program on our server\n'
+      'Program: make-report\n'
+      'Not shown: The program is given a file. This card names it but cannot '
+      'show what is in it.',
+    );
+    expect(_text(_shown(_run)!.whatItDoes), isNot(contains('Not shown')));
+  });
+
   test("a run's card shows every argument, an empty one included", () {
     expect(
       _text(_shown(_run)!.change),

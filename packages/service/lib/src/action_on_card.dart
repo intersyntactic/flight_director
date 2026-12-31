@@ -81,6 +81,12 @@ final class ActionOnCard {
         [
           _field('Effect', 'Runs a program on our server'),
           _field('Program', program.value),
+          if (args.stdin is FetchedFileStdin)
+            _field(
+              'Not shown',
+              'The program is given a file. This card names it but cannot '
+                  'show what is in it.',
+            ),
         ],
         [
           _field('Program', program.value),
