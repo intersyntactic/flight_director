@@ -267,6 +267,42 @@ OrdinaryPostGrant postBy(String driver, {bool toConversation = false}) =>
       )!,
     )!;
 
+/// The shape of a notice of a refusal through [driver].
+NoticeShape noticeShapeFor(String driver, {bool toConversation = false}) =>
+    switch (PostShape.fromJson(
+      JsonValue.parse({
+        ..._carriedBy(driver, toConversation: toConversation),
+        'notice': {
+          'body': {
+            'object': {
+              'text': {
+                'sentence': {'escape': <String, Object?>{}, 'maxLength': 400},
+              },
+            },
+          },
+        },
+      }),
+    )) {
+      final NoticeShape shape => shape,
+      OrdinaryPostShape() ||
+      ApprovalCardShape() ||
+      LiveTextShape() ||
+      AnsweredCardShape() => throw StateError('not a notice'),
+    };
+
+/// A notice under a shape carried by [driver].
+NoticeGrant noticeBy(String driver, {bool toConversation = false}) =>
+    NoticeGrant.of(
+      shape: noticeShapeFor(driver, toConversation: toConversation),
+      to: postEndpoint,
+      asAccount: hart,
+      trajectory: idOf('started root'),
+      notice: RefusalNotice(
+        sentence: PostText.parse("The agent's reply couldn't be sent.")!,
+        turn: TurnAfterRefusal.ends,
+      ),
+    )!;
+
 /// The two secrets [approvalCard] carries, one for each button.
 final cardSecrets = ApprovalCardSecrets.of(
   approve: ApprovalCardSecret.ofBytes(List.filled(32, 1))!,

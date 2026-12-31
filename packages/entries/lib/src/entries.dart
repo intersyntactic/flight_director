@@ -37,4 +37,5 @@ part 'decision_entry.dart';
 part 'drawing_request.dart';
 part 'live_text_permission.dart';
 part 'model_request_reading.dart';
+part 'refusal_notice_decision.dart';
 part 'wire_reading.dart';

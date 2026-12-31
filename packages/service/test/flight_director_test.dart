@@ -263,8 +263,11 @@ List<FlightDirectorDecisionOnAction> _decisions(Directory journalDir) => [
         modelDrivers: const [],
       )) {
         final FlightDirectorDecisionOnAction decision => decision,
-        LiveTextPermission() || FlightDirectorRefusalOfUndecidedEntry() =>
-          throw StateError('not a decision on a proposal'),
+        LiveTextPermission() ||
+        RefusalNoticeDecision() ||
+        FlightDirectorRefusalOfUndecidedEntry() => throw StateError(
+          'not a decision on a proposal',
+        ),
       },
 ];
 

@@ -611,7 +611,9 @@ FlightDirectorDecisionOnAction? _decisionOnAction(
       modelDrivers: modelDrivers,
     )) {
       final FlightDirectorDecisionOnAction decision => decision,
-      LiveTextPermission() || FlightDirectorRefusalOfUndecidedEntry() => null,
+      LiveTextPermission() ||
+      RefusalNoticeDecision() ||
+      FlightDirectorRefusalOfUndecidedEntry() => null,
     };
   } on FormatException {
     return null;
@@ -632,6 +634,7 @@ DateTime? _validUntilOf(
         allow.validUntil,
       FlightDirectorDecisionOnAction() ||
       LiveTextPermission() ||
+      RefusalNoticeDecision() ||
       FlightDirectorRefusalOfUndecidedEntry() => null,
     };
   } on FormatException {
@@ -663,7 +666,9 @@ NothingRan _answerToDeny(
         decision: Deny(:final why, :final reason),
       ):
         return _answerTo(why, reason);
-      case FlightDirectorDecisionOnAction() || LiveTextPermission():
+      case FlightDirectorDecisionOnAction() ||
+          LiveTextPermission() ||
+          RefusalNoticeDecision():
         break;
     }
   } on FormatException {
@@ -758,6 +763,7 @@ final _resultKind = Kind.outcomeOfProposedAction;
         (trajectory: trajectoryId, route: route),
       FlightDirectorDecisionOnAction() ||
       LiveTextPermission() ||
+      RefusalNoticeDecision() ||
       FlightDirectorRefusalOfUndecidedEntry() => null,
     };
   } on FormatException {

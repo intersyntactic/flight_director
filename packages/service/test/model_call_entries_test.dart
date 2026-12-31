@@ -184,6 +184,7 @@ _decidedWithRequestOn({required bool onItsOwnTrajectory}) async {
       entries: [...backlog, proposal],
     ),
     LiveTextPermission() ||
+    RefusalNoticeDecision() ||
     FlightDirectorRefusalOfUndecidedEntry() => fail('not a decision'),
   };
 }

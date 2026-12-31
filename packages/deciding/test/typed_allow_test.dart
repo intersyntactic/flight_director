@@ -216,7 +216,9 @@ FlightDirectorDecisionOnAction historyOf(Uint8List body) =>
       modelDrivers: declaredModelDrivers,
     )) {
       final FlightDirectorDecisionOnAction d => d,
-      LiveTextPermission() || FlightDirectorRefusalOfUndecidedEntry() => fail(
+      LiveTextPermission() ||
+      RefusalNoticeDecision() ||
+      FlightDirectorRefusalOfUndecidedEntry() => fail(
         'not a decision on a proposal',
       ),
     };
