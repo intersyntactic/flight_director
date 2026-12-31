@@ -64,6 +64,8 @@ final class _RecordsSends implements SendsToTheLogbook {
       onModelCall: _notProposed,
       onApprovalCard: (_) =>
           const Refuse(RefusedByRules('no card is posted here')),
+      onClosedCardChange: (_) =>
+          const Refuse(RefusedByRules('no card is posted here')),
       onPost: _notProposed,
     ),
     NotAProposalToDecide(:final why) => throw StateError(why),

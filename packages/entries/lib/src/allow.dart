@@ -372,7 +372,8 @@ final class AllowedPost extends Allow<List<PostedMessage>> {
   /// - the driver its shape names is one that sends a post the way
   ///   [GrantToPost.sending] says: the web driver sends web requests, and
   ///   xflow's driver hands bodies to a conversation;
-  /// - a card is allowed by a row, since a card never waits on a person;
+  /// - a card, or the change to an answered one, is allowed by a row, since
+  ///   neither waits on a person;
   /// - it is no notice of a refusal, which answers no proposal.
   static AllowedPost? of(
     GrantToPost granted, {
@@ -383,7 +384,8 @@ final class AllowedPost extends Allow<List<PostedMessage>> {
     final driver = _driverCarrying(granted.shape);
     if (driver == null) return null;
     if (granted is NoticeGrant ||
-        granted is ApprovalCardGrant && by is! AllowedByRow) {
+        (granted is ApprovalCardGrant || granted is AnsweredCardGrant) &&
+            by is! AllowedByRow) {
       return null;
     }
     return AllowedPost._(

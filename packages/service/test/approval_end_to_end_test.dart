@@ -63,6 +63,7 @@ final _hart = PersonName.parse('hart')!;
 final _hartsAccount = ActorId.parse('teams:t/hart')!;
 final _mel = PersonName.parse('mel')!;
 final _melsAccount = ActorId.parse('teams:t/mel')!;
+final _maryAnnsAccount = ActorId.parse('teams:t/mary-ann')!;
 final _stranger = ActorId.parse('teams:t/stranger')!;
 final _cardMessage = ServerAssignedMessageId.parse('card-1')!;
 const _answerWithin = Duration(minutes: 10);
@@ -134,8 +135,9 @@ final _cardShapeJson = <String, Object?>{
   },
 };
 
-/// What replaces the card once it is answered.
-final _answeredShapeJson = <String, Object?>{
+/// What replaces the card once it is answered, with room for [resultRoom]
+/// characters saying how it ended.
+Map<String, Object?> _answeredShapeJson({int resultRoom = 200}) => {
   ..._throughTheWeb(
     then: [
       {'changedMessage': <String, Object?>{}},
@@ -147,7 +149,9 @@ final _answeredShapeJson = <String, Object?>{
       'object': {
         'blocks': {
           'list': [
-            {'result': _style},
+            {
+              'result': {..._style, 'maxLength': resultRoom},
+            },
             _eachField('whatItDoes'),
             _eachField('change'),
             {'why': _style},
@@ -190,6 +194,7 @@ RulesVersion _rules({
   bool needsOkay = true,
   Who? asks,
   Account? postsAs,
+  int resultRoom = 200,
 }) {
   final needsFirst = needsOkay
       ? _okayFrom(asks ?? Person(_hart))
@@ -223,12 +228,13 @@ RulesVersion _rules({
       people: PersonAccounts.of({
         _hart: {_hartsAccount},
         _mel: {_melsAccount},
+        PersonName.parse('mary-ann')!: {_maryAnnsAccount},
       }),
       postShapes: {
         postShape: shape(_postShapeJson),
         if (cards) ...{
           cardShape: shape(_cardShapeJson),
-          answeredShape: shape(_answeredShapeJson),
+          answeredShape: shape(_answeredShapeJson(resultRoom: resultRoom)),
         },
       },
       rules: [
@@ -385,9 +391,12 @@ final class _TimerByHand implements Timer {
 
 /// One trajectory, the logbook it is in, and the service deciding on it.
 final class _Asking {
-  _Asking({RulesVersion? rules, this.drawsPosts = true})
-    : rules = rules ?? _rules() {
-    final started = admittedStartingTrajectory(postEndpoint: teamsPostEndpoint);
+  _Asking({RulesVersion? rules, this.drawsPosts = true, String? conversation})
+    : rules = rules ?? _rules(),
+      to = conversation == null
+          ? teamsPostEndpoint
+          : PostEndpoint.of(_teams, {conversationPin: conversation})! {
+    final started = admittedStartingTrajectory(postEndpoint: to);
     trajectory = started.trajectory;
     mission = started.mission;
     final assigned = assignedEntry(trajectory, mission);
@@ -401,6 +410,9 @@ final class _Asking {
   final clock = _MovedByHand();
   final said = <String>[];
   final bool drawsPosts;
+
+  /// Where the trajectory's posts go.
+  final PostEndpoint to;
   final _rulesFrom = <TrajectoryId, RulesVersion>{};
   var _rulesRead = 0;
   late final TrajectoryId trajectory;
@@ -600,10 +612,8 @@ final class _Asking {
       );
   }
 
-  void cardPosted(EntryId card) => ends(
-    card,
-    Ran([PostedMessage.answering(teamsPostEndpoint, _cardMessage)]),
-  );
+  void cardPosted(EntryId card) =>
+      ends(card, Ran([PostedMessage.answering(to, _cardMessage)]));
 
   /// [from] presses [button] on the card, which carries [secret].
   void press(
@@ -688,8 +698,16 @@ Matcher _allowedOn(EntryId approval) => isA<AllowedWebRequests>().having(
 void main() {
   late _Asking asking;
 
-  void begin({RulesVersion? rules, bool drawsPosts = true}) {
-    asking = _Asking(rules: rules, drawsPosts: drawsPosts)..start();
+  void begin({
+    RulesVersion? rules,
+    bool drawsPosts = true,
+    String? conversation,
+  }) {
+    asking = _Asking(
+      rules: rules,
+      drawsPosts: drawsPosts,
+      conversation: conversation,
+    )..start();
     addTearDown(asking.stop);
   }
 
@@ -993,18 +1011,105 @@ void main() {
     );
   });
 
-  test('a closed card cannot be changed yet', () async {
-    begin();
-    final card = await asking.asked();
-    asking.press(card.secrets.approve);
-    await asking.cardEnd();
-    expect(
-      await asking.decide(
-        ChangeClosedApprovalCardAction(cardProposal: card.card),
-        ProposedForAnIntent.at(0, 0, 1),
-      ),
-      _deniedSaying('no closed approval card can be changed yet'),
+  group('a closed card', () {
+    Future<Decision> change(EntryId card, {int time = 0}) => asking.decide(
+      ChangeClosedApprovalCardAction(cardProposal: card),
+      ProposedForAnIntent.at(1, 0, time),
     );
+
+    Matcher changesItToSay(String words) => isA<AllowedPost>()
+        .having((d) => d.by, 'by', isA<AllowedByRow>())
+        .having(
+          (d) => d.granted,
+          'granted',
+          isA<AnsweredCardGrant>()
+              .having((g) => g.changedMessage, 'message', _cardMessage)
+              .having((g) => g.to, 'to', teamsPostEndpoint)
+              .having((g) => g.result.words.value, 'words', words),
+        );
+
+    test('says who approved it, for thirty seconds', () async {
+      begin();
+      final card = await asking.asked();
+      asking.press(card.secrets.approve);
+      await asking.cardEnd();
+      final changed = await change(card.card);
+      expect(changed, changesItToSay('Approved by Hart'));
+      expect(
+        (changed as AllowedPost).validUntil,
+        asking.clock.now.add(const Duration(seconds: 30)),
+      );
+      // It uses up nothing: the approved action still goes.
+      expect(await asking.decide(_changeA, _again(0)), _allowedOn(approval()));
+    });
+
+    test('says who refused it, by a name of two words', () async {
+      final maryAnn = PersonName.parse('mary-ann')!;
+      begin(rules: _rules(asks: Person(maryAnn)));
+      final card = await asking.asked();
+      asking.press(
+        card.secrets.refuse,
+        button: CardButton.refuse,
+        from: _maryAnnsAccount,
+      );
+      await asking.cardEnd();
+      expect(await change(card.card), changesItToSay('Refused by Mary Ann'));
+    });
+
+    test('says it timed out', () async {
+      begin();
+      final card = await asking.asked();
+      await asking.allRead();
+      asking.clock.advance(_answerWithin + const Duration(seconds: 1));
+      await asking.cardEnd();
+      expect(await change(card.card), changesItToSay('Timed out'));
+    });
+
+    test('can change after a restart, and after its row has gone', () async {
+      begin();
+      final card = await asking.asked();
+      asking.press(card.secrets.approve);
+      await asking.cardEnd();
+      asking.logRules(_rules(cards: false));
+      await asking.allRead();
+      expect(await change(card.card), changesItToSay('Approved by Hart'));
+      await asking.restart();
+      expect(
+        await change(card.card, time: 1),
+        changesItToSay('Approved by Hart'),
+      );
+    });
+
+    test('keeps the layout it was allowed with, whatever the row names '
+        'now', () async {
+      begin();
+      final card = await asking.asked();
+      asking.press(card.secrets.approve);
+      await asking.cardEnd();
+      asking.rulesBecome(_rules(resultRoom: 5));
+      expect(await change(card.card), changesItToSay('Approved by Hart'));
+    });
+
+    test('is not changed while it is open', () async {
+      begin();
+      final card = await asking.asked();
+      await asking.allRead();
+      expect(await change(card.card), _deniedSaying('still open'));
+    });
+
+    test('is not changed when it was never posted, or is no card '
+        'here', () async {
+      begin();
+      final card = await asking.asked(posted: false);
+      asking.ends(card.card, const NothingRan('Teams was down'));
+      await asking.allRead();
+      for (final (i, named) in [card.card, card.denied].indexed) {
+        expect(
+          await change(named, time: i),
+          _deniedSaying('no approval card posted here'),
+        );
+      }
+    });
   });
 
   group('a card is refused', () {
@@ -1031,6 +1136,17 @@ void main() {
       expect(
         await asking.decisionOn(again),
         _deniedSaying('already has an approval card'),
+      );
+    });
+
+    test('when an answer would no longer fit on it afterwards', () async {
+      begin();
+      final denied = asking.propose(_changeA, _first);
+      expect(await asking.decisionOn(denied), _waitsOnHart);
+      asking.rulesBecome(_rules(resultRoom: 'Approved by Har'.length));
+      expect(
+        await asking.decisionOn(asking.proposeCard(denied)),
+        _deniedSaying('an answer would not fit'),
       );
     });
 
@@ -1063,6 +1179,38 @@ void main() {
 
     test('no row lets a card in', () async {
       begin(rules: _rules(cards: false));
+      expect(
+        await asking.decide(_changeA, _first),
+        _deniedSaying('no approval card may be posted here'),
+      );
+    });
+
+    test('an answer would not fit on the card afterwards', () async {
+      begin(rules: _rules(resultRoom: 'Approved by Har'.length));
+      expect(
+        await asking.decide(_changeA, _first),
+        _deniedSaying('an answer would not fit'),
+      );
+    });
+
+    test("one of the people's names would not fit, though another's "
+        'would', () async {
+      final maryAnn = PersonName.parse('mary-ann')!;
+      begin(
+        rules: _rules(
+          asks: AnyOfPeople.of([_hart, maryAnn]),
+          resultRoom: 'Approved by Hart'.length,
+        ),
+      );
+      expect(
+        await asking.decide(_changeA, _first),
+        _deniedSaying('an answer would not fit'),
+      );
+    });
+
+    test("the conversation's id could not go in the address that changes a "
+        'card', () async {
+      begin(conversation: '19:x/y');
       expect(
         await asking.decide(_changeA, _first),
         _deniedSaying('no approval card may be posted here'),

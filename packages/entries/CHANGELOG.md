@@ -11,7 +11,8 @@
 - **Breaking:** `AllowedPost` holds a `GrantToPost`, and its `driver` is the
   one the post's shape names: the web driver for web requests, xflow's for
   bodies handed to a conversation. `AllowedPost.of` is null for any other
-  pairing, and for an approval card not allowed by a row. Its `by` may be a
+  pairing, and for an approval card, or the change to an answered one, not
+  allowed by a row. Its `by` may be a
   person. A post's grant holds its address, its fixed settings and what its
   connector drew, and not the agent's text.
 - **Breaking:** `FlightDirectorDecisionEntry.readFromHistory` takes the

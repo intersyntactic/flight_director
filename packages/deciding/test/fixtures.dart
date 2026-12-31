@@ -353,6 +353,58 @@ ApprovalCardGrant approvalCardOn(
   };
 }
 
+/// What replaces [card] once Nick approved it.
+AnsweredCardGrant answeredCardOf(ApprovalCardGrant card) {
+  const style = {'escape': 'plain', 'maxLength': 200};
+  final shape = switch (PostShape.fromJson(
+    JsonValue.parse({
+      ..._carriedBy('web-driver', toConversation: false),
+      'answeredCard': {
+        'escapeTables': {'plain': <String, Object?>{}},
+        'body': {
+          'object': {
+            'changes': {'changedMessage': <String, Object?>{}},
+            'blocks': {
+              'list': [
+                {'result': style},
+                for (final of in const ['whatItDoes', 'change'])
+                  {
+                    'eachField': {
+                      'of': of,
+                      'show': [
+                        {'fieldLabel': <String, Object?>{}},
+                        {'fieldValue': style},
+                      ],
+                    },
+                  },
+                {'why': style},
+              ],
+            },
+          },
+        },
+      },
+    }),
+  )) {
+    final AnsweredCardShape shape => shape,
+    OrdinaryPostShape() ||
+    ApprovalCardShape() ||
+    LiveTextShape() ||
+    NoticeShape() => throw StateError('not an answered card'),
+  };
+  return switch (AnsweredCardGrant.of(
+    shape: shape,
+    card: card,
+    posted: PostedMessage.answering(
+      card.to,
+      ServerAssignedMessageId.parse('m1')!,
+    ),
+    result: CardApproved(CardPersonName.of('Nick')!),
+  )) {
+    AnsweredCardGranted(:final grant) => grant,
+    AnsweredCardNotGranted(:final why) => throw StateError('$why'),
+  };
+}
+
 /// An okay from a person a row names.
 final byPerson = AllowedByPerson(
   PersonName.parse('nick')!,

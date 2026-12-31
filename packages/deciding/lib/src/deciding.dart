@@ -149,7 +149,8 @@ final class ProposalToDecide implements ReadToDecide {
   /// compares with what the agent wrote. Contents for places the shape
   /// doesn't have are denied with [DrawingDoesNotFitShape], and a trajectory
   /// with no endpoint is refused.
-  /// An approval card goes only to the trajectory's own conversation.
+  /// An approval card, and the change to a closed one, goes only to the
+  /// trajectory's own conversation.
   ///
   /// [agency] is the flight director's own: a file or program allow goes to
   /// the driver user of the record's suit, and root's driver users are
@@ -170,6 +171,10 @@ final class ProposalToDecide implements ReadToDecide {
     required PostRuling Function(PostAction action) onPost,
     required ApprovalCardRuling Function(PostApprovalCardAction action)
     onApprovalCard,
+    required ClosedCardChangeRuling Function(
+      ChangeClosedApprovalCardAction action,
+    )
+    onClosedCardChange,
   }) {
     final action = this.action;
     Deny deny(DenialReason reason, List<EntryId> reliedOn) =>
@@ -431,10 +436,33 @@ final class ProposalToDecide implements ReadToDecide {
             },
         },
       },
-      ChangeClosedApprovalCardAction() => deny(
-        const RefusedByRules('no closed approval card can be changed yet'),
-        const [],
-      ),
+      final ChangeClosedApprovalCardAction action => switch (onClosedCardChange(
+        action,
+      )) {
+        Refuse(:final reason, :final reliedOn) => deny(reason, reliedOn),
+        GrantClosedCardChange(:final granted, :final reliedOn)
+            when granted.trajectory != trajectory.id ||
+                granted.to != trajectory.at?.postEndpoint =>
+          deny(const DrawingDoesNotFitShape(), reliedOn),
+        GrantClosedCardChange(
+          :final granted,
+          :final by,
+          :final validUntil,
+          :final reliedOn,
+        ) =>
+          AllowedPost.of(
+                granted,
+                by: by,
+                validUntil: validUntil,
+                reliedOn: reliedOn,
+              ) ??
+              deny(
+                const RefusedByRules(
+                  'no driver changes a card the way its shape says',
+                ),
+                reliedOn,
+              ),
+      },
       final PostApprovalCardAction action => switch (onApprovalCard(action)) {
         Refuse(:final reason, :final reliedOn) => deny(reason, reliedOn),
         GrantApprovalCard(:final granted, :final reliedOn)
@@ -655,6 +683,32 @@ final class GrantApprovalCard implements ApprovalCardRuling {
   final List<EntryId> reliedOn;
 }
 
+/// A closed approval card's change's ruling: [GrantClosedCardChange] or
+/// [Refuse].
+sealed class ClosedCardChangeRuling {
+  List<EntryId> get reliedOn;
+}
+
+/// The change [granted] to a card this trajectory posted, allowed by the row
+/// [by] that let the card out. A driver may take it until [validUntil], its
+/// own limit, since the approved action waits for it. Deciding checks that
+/// it goes to the trajectory's own conversation.
+final class GrantClosedCardChange implements ClosedCardChangeRuling {
+  const GrantClosedCardChange(
+    this.granted, {
+    required this.by,
+    required this.validUntil,
+    this.reliedOn = const [],
+  });
+
+  final AnsweredCardGrant granted;
+  final AllowedByRow by;
+  final DateTime validUntil;
+
+  @override
+  final List<EntryId> reliedOn;
+}
+
 /// Refused, because of [reason], having read [reliedOn]: a ruling of every
 /// kind.
 final class Refuse
@@ -666,7 +720,8 @@ final class Refuse
         FetchRuling,
         ModelCallRuling,
         PostRuling,
-        ApprovalCardRuling {
+        ApprovalCardRuling,
+        ClosedCardChangeRuling {
   const Refuse(this.reason, {this.reliedOn = const []});
 
   final DenialReason reason;

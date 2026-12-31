@@ -32,12 +32,11 @@ import 'package:is_conversation_vocabulary/is_conversation_vocabulary.dart'
     show
         AnswerToDrawingRequest,
         ApprovalCardGrant,
-        ApprovalCardShape,
         DrawnPost,
         OrdinaryPostShape,
         PlatformName,
         RefusedToDraw,
-        ServerAssignedMessageId,
+        PostedMessage,
         TooLong,
         TooManyMessages,
         UnknownShape,
@@ -104,6 +103,7 @@ import 'approvals.dart';
 import 'decide_reach.dart'
     show
         CallChoiceDecision,
+        CardGrants,
         OkayNeeded,
         PostLookup,
         PostMayGo,
@@ -674,7 +674,7 @@ NothingRan _answerToDeny(
 
 /// The message the approval card [body], an outcome entry, says was posted;
 /// null unless it was posted whole.
-ServerAssignedMessageId? _cardPosted(Uint8List body) {
+PostedMessage? _cardPosted(Uint8List body) {
   final claimed = readOutcomeOfProposedAction(
     utf8.decode(body, allowMalformed: true),
   );
@@ -684,7 +684,7 @@ ServerAssignedMessageId? _cardPosted(Uint8List body) {
       claimed.result,
       (json) => [for (final m in json.asList()) decodePostedMessage(m)],
     )) {
-      Ran(output: [final message]) => message.id,
+      Ran(output: [final message]) => message,
       Ran() || NothingRan() || StoppedPartway() => null,
     };
   } on FormatException {
@@ -830,6 +830,19 @@ Set<Kind> kindsReadWhenDrawingFor(Iterable<PlatformName> platforms) => {
   ...kindsTheFlightDirectorReads,
   for (final platform in platforms) DrawingRequest.answerKindFor(platform),
 };
+
+/// [seconds] as a time a driver has to take something, or [unset] when it is
+/// null. Throws a [FormatException] for anything but a whole number above 0.
+Duration secondsNamed(String? seconds, {required Duration unset}) =>
+    switch (seconds) {
+      null => unset,
+      final seconds => switch (int.tryParse(seconds)) {
+        final n? when n > 0 => Duration(seconds: n),
+        _ => throw FormatException(
+          '"$seconds" is not a whole number of seconds above 0',
+        ),
+      },
+    };
 
 /// [names], platform names separated by spaces, as platforms. Throws a
 /// [FormatException] naming the first that is not one.
@@ -1153,8 +1166,7 @@ Future<void> runFlightDirectorService({
   onModelCall,
   required PostLookup Function(TrajectoryId trajectory, PostAction action)
   onPost,
-  required PostGrant<ApprovalCardShape>? Function(TrajectoryId trajectory)
-  onApprovalCard,
+  required CardGrants? Function(TrajectoryId trajectory) onApprovalCard,
   required PersonName? Function(ActorId from, OkayNeeded needed)
   personWhoMayOkay,
   required Future<EntryId> Function(ApprovalCardClosed end)
@@ -1167,6 +1179,7 @@ Future<void> runFlightDirectorService({
   Duration drawnWithin = const Duration(seconds: 30),
   Stream<void> drainOn = const _WatchesProcessSigterm(),
   Duration allowValidFor = const Duration(minutes: 5),
+  Duration cardChangeValidFor = const Duration(seconds: 30),
   DateTime Function() now = _readTheSystemClock,
   Timer Function(Duration wait, void Function() then) startTimer = Timer.new,
 }) async {
@@ -1256,6 +1269,7 @@ Future<void> runFlightDirectorService({
     cardGrant: onApprovalCard,
     mayOkay: personWhoMayOkay,
     postsTo: (trajectory) => atOf[trajectory]?.postEndpoint,
+    changeValidFor: cardChangeValidFor,
   );
 
   // The trajectory of each approval card allowed, by its proposal.
@@ -1763,6 +1777,11 @@ Future<void> runFlightDirectorService({
               onPost: (_) => ruledOnPost,
               onApprovalCard: (action) =>
                   approvals.cardFor(entry.trajectory, action),
+              onClosedCardChange: (action) => approvals.changeFor(
+                entry.trajectory,
+                action,
+                now: now().toUtc(),
+              ),
             ),
           );
         }
@@ -1840,6 +1859,7 @@ Future<void> runFlightDirectorService({
                 onModelCall: (_) => Refuse(RefusedByRules(why)),
                 onPost: (_) => Refuse(RefusedByRules(why)),
                 onApprovalCard: (_) => Refuse(RefusedByRules(why)),
+                onClosedCardChange: (_) => Refuse(RefusedByRules(why)),
               ),
             );
             final deniedWritten = switch (denied) {

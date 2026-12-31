@@ -9,13 +9,18 @@ import 'dart:math' show Random;
 
 import 'package:is_account_vocabulary/is_account_vocabulary.dart' show Account;
 import 'package:is_action_vocabulary/is_action_vocabulary.dart'
-    show Action, PostApprovalCardAction;
+    show Action, ChangeClosedApprovalCardAction, PostApprovalCardAction;
 import 'package:is_agent_loop_entries/is_agent_loop_entries.dart'
     show FirstProposalOfAnAction, PlaceInTrajectory, ProposedAgainAfterVerdict;
 import 'package:is_content_id/is_content_id.dart' show ObjectId;
 import 'package:is_conversation_vocabulary/is_conversation_vocabulary.dart';
 import 'package:is_flight_director_deciding/is_flight_director_deciding.dart'
-    show ApprovalCardRuling, GrantApprovalCard, Refuse;
+    show
+        ApprovalCardRuling,
+        ClosedCardChangeRuling,
+        GrantApprovalCard,
+        GrantClosedCardChange,
+        Refuse;
 import 'package:is_flight_director_entries/is_flight_director_entries.dart';
 import 'package:is_flight_rules/is_flight_rules.dart';
 import 'package:is_node_vocabulary/is_node_vocabulary.dart'
@@ -39,6 +44,7 @@ final class Approvals {
     required this.cardGrant,
     required this.mayOkay,
     required this.postsTo,
+    required this.changeValidFor,
     Random? random,
   }) : _random = random ?? Random.secure();
 
@@ -47,15 +53,18 @@ final class Approvals {
   final OkayForAction? Function(TrajectoryId trajectory, Action<Object> action)
   okayFor;
 
-  /// The row that lets an approval card into the trajectory's conversation.
-  final PostGrant<ApprovalCardShape>? Function(TrajectoryId trajectory)
-  cardGrant;
+  /// The row that lets an approval card into the trajectory's conversation,
+  /// and what replaces the card once it is closed.
+  final CardGrants? Function(TrajectoryId trajectory) cardGrant;
 
   /// Whom an account belongs to, when their okay is one [OkayNeeded] takes.
   final PersonName? Function(ActorId from, OkayNeeded needed) mayOkay;
 
   /// Where the trajectory's posts go.
   final PostEndpoint? Function(TrajectoryId trajectory) postsTo;
+
+  /// How long a driver has to take the change to a closed card.
+  final Duration changeValidFor;
 
   final Random _random;
   final _on = <TrajectoryId, _OnTrajectory>{};
@@ -87,7 +96,8 @@ final class Approvals {
           on.firstAt[first] = decision.proposed;
         }
       case AllowedPost(
-        granted: ApprovalCardGrant(:final content, :final cardSecrets),
+        granted: final ApprovalCardGrant card,
+        :final AllowedByRow by,
         :final validUntil,
       ):
         if (proposal.action case PostApprovalCardAction(
@@ -97,10 +107,18 @@ final class Approvals {
             on,
             card: decision.proposed,
             deniedProposal: deniedProposal,
-            content: content,
-            secrets: cardSecrets,
+            content: card.content,
+            secrets: card.cardSecrets,
             validUntil: validUntil,
           );
+          // Kept from now, so the card can still change if the row goes.
+          if (cardGrant(on.trajectory) case (:final answered, card: _)) {
+            on.changeable[decision.proposed] = _Changeable(
+              card,
+              by: by,
+              into: answered,
+            );
+          }
         }
       case Deny() ||
           AllowedPost() ||
@@ -196,7 +214,7 @@ final class Approvals {
       Refuse(WaitsOnPerson.of(needed.people)!), // never empty
     );
     if (place is! ProposedAgainAfterVerdict) {
-      final why = _whyNotAsked(trajectory, shown);
+      final why = _whyNotAsked(trajectory, shown, needed.people);
       return why == null ? waits : NotOkayed(Refuse(RefusedByRules(why)));
     }
     final on = _at(trajectory);
@@ -247,24 +265,60 @@ final class Approvals {
     };
   }
 
-  /// Why no card can ask about [shown] on [trajectory]; null when one can.
-  String? _whyNotAsked(TrajectoryId trajectory, ActionOnCard shown) {
-    final grant = cardGrant(trajectory);
-    if (grant == null) {
+  /// Why no card can ask [people] about [shown] on [trajectory]; null when
+  /// one can.
+  String? _whyNotAsked(
+    TrajectoryId trajectory,
+    ActionOnCard shown,
+    Set<PersonName> people,
+  ) {
+    final grants = cardGrant(trajectory);
+    if (grants == null) {
       return "it needs a person's okay, and no approval card may be posted "
           'here to ask for one';
     }
     // The agent's reason isn't known yet, and one word is the shortest.
-    return switch (grant.shape.write(
-      to: grant.to,
+    final content = _contentOf(shown, why: PostText.parse('x')!); // not blank
+    return switch (grants.card.shape.write(
+      to: grants.card.to,
       trajectory: trajectory,
-      content: _contentOf(shown, why: PostText.parse('x')!), // not blank
+      content: content,
       secrets: _newSecrets(),
     )) {
-      CardWritten() => null,
+      CardWritten() => _whyNoChange(grants, trajectory, content, people),
       final CardNotWritten why => _whyNoCard(why),
     };
   }
+
+  /// Why a card saying [content] could not be changed, whatever its end and
+  /// whoever of [people] answers it; null when it always could. Its buttons
+  /// would then stay for good.
+  static String? _whyNoChange(
+    CardGrants grants,
+    TrajectoryId trajectory,
+    ApprovalCardContent content,
+    Set<PersonName> people,
+  ) {
+    final names = people.map(_nameOnCard);
+    for (final result in [
+      const CardTimedOut(),
+      for (final name in names) ...[CardApproved(name), CardRefused(name)],
+    ]) {
+      if (grants.answered.write(
+            posted: PostedMessage.answering(grants.card.to, _anyMessage),
+            trajectory: trajectory,
+            content: content,
+            result: result,
+          )
+          case final CardNotWritten why) {
+        return _whyNoCard(why);
+      }
+    }
+    return null;
+  }
+
+  /// Stands in for the id of a card not yet posted.
+  static final _anyMessage = ServerAssignedMessageId.parse('1')!;
 
   /// The ruling on [action], a card the loop proposes on [trajectory].
   ApprovalCardRuling cardFor(
@@ -287,16 +341,22 @@ final class Approvals {
       );
     }
     final shown = _onCard(trajectory, asked, okay.postsAs);
-    final grant = cardGrant(trajectory);
-    if (shown == null || grant == null) {
+    final grants = cardGrant(trajectory);
+    if (shown == null || grants == null) {
       return refuse('no approval card may be posted here');
     }
+    final content = _contentOf(shown, why: action.why);
+    if (_whyNoChange(grants, trajectory, content, okay.needed.people)
+        case final why?) {
+      return refuse(why);
+    }
+    final grant = grants.card;
     return switch (ApprovalCardGrant.of(
       shape: grant.shape,
       to: grant.to,
       asAccount: grant.account,
       trajectory: trajectory,
-      content: _contentOf(shown, why: action.why),
+      content: content,
       cardSecrets: _newSecrets(),
     )) {
       CardGranted(grant: final card) => GrantApprovalCard(
@@ -308,17 +368,66 @@ final class Approvals {
     };
   }
 
+  /// The ruling at [now] on [action], the change the loop proposes to a card
+  /// on [trajectory] that has closed.
+  ClosedCardChangeRuling changeFor(
+    TrajectoryId trajectory,
+    ChangeClosedApprovalCardAction action, {
+    required DateTime now,
+  }) {
+    Refuse refuse(String why) => Refuse(RefusedByRules(why));
+    final on = _at(trajectory);
+    final changeable = on.changeable[action.cardProposal];
+    final posted = changeable?.posted;
+    if (changeable == null || posted == null) {
+      return refuse('it names no approval card posted here');
+    }
+    final how = on.cards.howClosed(action.cardProposal);
+    if (how == null) return refuse('that approval card is still open');
+    return switch (AnsweredCardGrant.of(
+      shape: changeable.into,
+      card: changeable.card,
+      posted: posted,
+      result: switch (how) {
+        ClosedByApproval(:final person) => CardApproved(_nameOnCard(person)),
+        ClosedByRefusal(:final person) => CardRefused(_nameOnCard(person)),
+        ClosedByTimeout() => const CardTimedOut(),
+      },
+    )) {
+      AnsweredCardGranted(:final grant) => GrantClosedCardChange(
+        grant,
+        by: changeable.by,
+        validUntil: now.add(changeValidFor),
+        reliedOn: [changeable.by.rules, action.cardProposal],
+      ),
+      AnsweredCardNotGranted(:final why) => refuse(_whyNoCard(why)),
+    };
+  }
+
+  /// [person], whom the rules name in lower case with hyphens, as a card
+  /// names them: `mary-ann` is Mary Ann.
+  static CardPersonName _nameOnCard(PersonName person) => CardPersonName.of(
+    [
+      for (final part in person.value.split('-'))
+        if (part.isNotEmpty) part[0].toUpperCase() + part.substring(1),
+    ].join(' '),
+  )!; // a person's name is letters, digits and hyphens
+
   /// The card proposed as [card] became the message [as], or, when it is
   /// null, was never posted, as is known at [now]. Returns the presses on it
   /// that came first.
   List<PressOnMessage> cardEnded(
     EntryId card, {
     required TrajectoryId trajectory,
-    required ServerAssignedMessageId? as,
+    required PostedMessage? as,
     required DateTime now,
   }) {
-    final cards = _at(trajectory).cards;
-    if (as != null) return cards.posted(card, as: as, now: now);
+    final on = _at(trajectory);
+    final cards = on.cards;
+    if (as != null) {
+      on.changeable[card]?.posted = as;
+      return cards.posted(card, as: as.id, now: now);
+    }
     cards.notPosted(card);
     return const [];
   }
@@ -468,4 +577,20 @@ final class _OnTrajectory {
   /// The first proposal at each place an action in [waiting] was first
   /// proposed, which a later proposal of it names.
   final firstAt = <FirstProposalOfAnAction, EntryId>{};
+
+  /// What can change each card allowed here once it closes, by its proposal.
+  final changeable = <EntryId, _Changeable>{};
+}
+
+/// An approval card, allowed by the row [by], that is replaced by one laid
+/// out as [into] once it closes.
+final class _Changeable {
+  _Changeable(this.card, {required this.by, required this.into});
+
+  final ApprovalCardGrant card;
+  final AllowedByRow by;
+  final AnsweredCardShape into;
+
+  /// The message it became, as its own outcome says.
+  PostedMessage? posted;
 }

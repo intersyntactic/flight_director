@@ -144,6 +144,7 @@ FlightDirectorDecisionOnAction decide(
   ModelCallRuling? model,
   PostRuling? post,
   ApprovalCardRuling? card,
+  ClosedCardChangeRuling? change,
   ModelDriver? Function(Account account)? modelDriverOf,
   Agency? deciderAgency,
 }) => proposal.decided(
@@ -186,6 +187,8 @@ FlightDirectorDecisionOnAction decide(
       ),
   onApprovalCard: (_) =>
       card ?? const Refuse(RefusedByRules('no card is posted here')),
+  onClosedCardChange: (_) =>
+      change ?? const Refuse(RefusedByRules('no card is changed here')),
   onPost: (_) => post ?? grantOf(drawingOf(['done'])),
 );
 
@@ -836,6 +839,59 @@ void main() {
           ),
         );
       }
+    });
+  });
+
+  group("a closed card's change", () {
+    final soon = until.subtract(const Duration(minutes: 4));
+    Decision decided(ApprovalCardGrant card) => decide(
+      proposalOf(
+        ChangeClosedApprovalCardAction(cardProposal: fixtureEntryId('a card')),
+        at: teamsAddress,
+      ),
+      change: GrantClosedCardChange(
+        answeredCardOf(card),
+        by: byRow,
+        validUntil: soon,
+      ),
+    ).decision;
+
+    test('goes by the row, until its own limit', () {
+      expect(
+        decided(approvalCardOn(trajectoryId)),
+        isA<AllowedPost>()
+            .having((p) => p.driver, 'driver', WebDriver.web)
+            .having((p) => p.by, 'by', byRow)
+            .having((p) => p.validUntil, 'validUntil', soon),
+      );
+    });
+
+    test('for another trajectory or conversation is denied', () {
+      for (final card in [
+        approvalCardOn(idOf('another root')),
+        approvalCardOn(trajectoryId, conversation: 'another'),
+      ]) {
+        expect(
+          decided(card),
+          isA<Deny>().having(
+            (d) => d.reason,
+            'reason',
+            isA<DrawingDoesNotFitShape>(),
+          ),
+        );
+      }
+    });
+
+    test('is allowed by a row and never by a person', () {
+      expect(
+        AllowedPost.of(
+          answeredCardOf(approvalCardOn(trajectoryId)),
+          by: byPerson,
+          validUntil: until,
+          reliedOn: const [],
+        ),
+        isNull,
+      );
     });
   });
 

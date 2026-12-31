@@ -8,7 +8,7 @@ import 'package:is_action_vocabulary/is_action_vocabulary.dart'
         WriteAction;
 import 'package:is_content_id/is_content_id.dart' show ObjectId;
 import 'package:is_conversation_vocabulary/is_conversation_vocabulary.dart'
-    show ApprovalCardShape, OrdinaryPostShape;
+    show AnsweredCardShape, ApprovalCardShape, OrdinaryPostShape;
 import 'package:is_driver_unit_take_loop/is_driver_unit_take_loop.dart'
     show UnitRun;
 import 'package:is_flight_director_deciding/is_flight_director_deciding.dart';
@@ -236,8 +236,8 @@ final class GrantsReaches {
   /// The row that lets an approval card into [trajectory]'s conversation,
   /// with the shape and account it names; null when none does, so nobody can
   /// be asked there.
-  PostGrant<ApprovalCardShape>? onApprovalCard(TrajectoryId trajectory) =>
-      _rulesVersion?.approvalCardGrantFor(at: _atOf[trajectory])?.card;
+  CardGrants? onApprovalCard(TrajectoryId trajectory) =>
+      _rulesVersion?.approvalCardGrantFor(at: _atOf[trajectory]);
 
   /// The person [from] belongs to, when their okay meets everything [needed]
   /// asks for under the rules in force; null when it doesn't.
@@ -250,6 +250,13 @@ final class GrantsReaches {
     return met.length == 1 ? met.single : null;
   }
 }
+
+/// The row that lets an approval card into a conversation, and the shape that
+/// replaces the card once it is closed.
+typedef CardGrants = ({
+  PostGrant<ApprovalCardShape> card,
+  AnsweredCardShape answered,
+});
 
 /// What the rules say of a post before anything is drawn.
 sealed class PostLookup {
