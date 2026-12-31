@@ -306,8 +306,10 @@ final class Approvals {
   ) {
     for (final result in [
       const CardTimedOut(),
-      CardApproved(_longestName),
-      CardRefused(_longestName),
+      for (final name in _longestNames) ...[
+        CardApproved(name),
+        CardRefused(name),
+      ],
     ]) {
       if (grants.answered.write(
             posted: PostedMessage.answering(grants.card.to, _longestMessageId),
@@ -322,9 +324,12 @@ final class Approvals {
     return null;
   }
 
-  static final _longestName = CardPersonName.of(
-    'M' * RulesTable.longestPersonName,
-  )!;
+  /// The longest name of one word, and the one with the most words, whose
+  /// spaces a layout may escape. A name's hyphens never reach a card.
+  static final _longestNames = [
+    for (final name in ['m' * RulesTable.longestPersonName, 'm${'-m' * 31}'])
+      _nameOnCard(PersonName.parse(name)!),
+  ];
 
   /// As long as the id of a card not yet posted may be.
   static final _longestMessageId = ServerAssignedMessageId.parse('1' * 256)!;

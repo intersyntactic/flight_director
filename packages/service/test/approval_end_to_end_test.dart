@@ -138,10 +138,11 @@ final _cardShapeJson = <String, Object?>{
 
 /// What replaces the card once it is answered, with room for [resultRoom]
 /// characters saying how it ended, in [mostBytes] at most, naming the message
-/// it replaces in its body too.
+/// it replaces in its body too, and writing each of [escapes] as it says.
 Map<String, Object?> _answeredShapeJson({
   int resultRoom = 200,
   int? mostBytes,
+  Map<String, String> escapes = const {},
 }) => {
   ..._throughTheWeb(
     then: [
@@ -149,7 +150,7 @@ Map<String, Object?> _answeredShapeJson({
     ],
   ),
   'answeredCard': {
-    'escapeTables': {'plain': <String, Object?>{}},
+    'escapeTables': {'plain': escapes},
     'mostBytes': ?mostBytes,
     'body': {
       'object': {
@@ -208,6 +209,7 @@ RulesVersion _rules({
   Account? postsAs,
   int resultRoom = 200,
   int? mostBytes,
+  Map<String, String> escapes = const {},
 }) {
   final needsFirst = needsOkay
       ? _okayFrom(asks ?? Person(_hart))
@@ -252,7 +254,11 @@ RulesVersion _rules({
         if (cards) ...{
           cardShape: shape(_cardShapeJson),
           answeredShape: shape(
-            _answeredShapeJson(resultRoom: resultRoom, mostBytes: mostBytes),
+            _answeredShapeJson(
+              resultRoom: resultRoom,
+              mostBytes: mostBytes,
+              escapes: escapes,
+            ),
           ),
         },
       },
@@ -1279,6 +1285,19 @@ void main() {
       );
       begin(rules: _rules(mostBytes: 591));
       expect(await asking.decide(_changeA, _first), _waitsOnHart);
+    });
+
+    test('a name of many words would not fit once its spaces are '
+        'escaped', () async {
+      // Room for a name of one word, with the two spaces before it escaped.
+      final room = _longestResult + 2 * ('&nbsp;'.length - 1);
+      begin(
+        rules: _rules(resultRoom: room, escapes: {' ': '&nbsp;'}),
+      );
+      expect(
+        await asking.decide(_changeA, _first),
+        _deniedSaying('an answer would not fit'),
+      );
     });
 
     test("the conversation's id could not go in the address that changes a "
