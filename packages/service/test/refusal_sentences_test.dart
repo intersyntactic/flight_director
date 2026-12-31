@@ -56,8 +56,18 @@ void main() {
     );
   });
 
-  test('a reply an approval card is about has no notice', () {
-    expect(noticeOfReplyNotSent(WaitsOnPerson.of({_nick})), isNull);
+  test('a reply nobody can be asked to approve says so', () {
+    expect(
+      noticeOfReplyNotSent(WaitsOnPerson.of({_nick})),
+      _says(
+        "The agent's reply wasn't sent, because it needs someone's approval, "
+        "and that can't be asked for here.",
+      ),
+    );
+  });
+
+  test('a reply a person refused has no notice, since its card says '
+      'so', () {
     expect(
       noticeOfReplyNotSent(
         RefusedByPerson(_nick, approval: _rules, why: 'nick refused it'),

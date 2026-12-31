@@ -175,8 +175,8 @@ packages:
     dependency: "direct overridden"
     description:
       path: "packages/entries"
-      ref: "16b1b7c2b9ef3ef0e197fb3b31efc6918db52566"
-      resolved-ref: "16b1b7c2b9ef3ef0e197fb3b31efc6918db52566"
+      ref: bd8e311b0a9acdb7e1999608179901cc45f78033
+      resolved-ref: bd8e311b0a9acdb7e1999608179901cc45f78033
       url: "https://github.com/intersyntactic/agent_loop"
     source: git
     version: "0.6.0"

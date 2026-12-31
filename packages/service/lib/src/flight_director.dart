@@ -26,7 +26,8 @@ import 'package:is_agent_loop_entries/is_agent_loop_entries.dart'
         FirstProposalOfAnAction,
         ModelRequestFromPieces,
         ModelRequestPiece,
-        PlaceInTrajectory;
+        PlaceInTrajectory,
+        RefusalNoticeAsked;
 import 'package:is_content_id/is_content_id.dart' show ObjectId;
 import 'package:is_conversation_vocabulary/is_conversation_vocabulary.dart'
     show
@@ -45,7 +46,9 @@ import 'package:is_conversation_vocabulary/is_conversation_vocabulary.dart'
 import 'package:is_deck_chief_entries/is_deck_chief_entries.dart'
     show UsersAssignedToTrajectory;
 import 'package:is_docking_station_entries/is_docking_station_entries.dart'
-    show DockingStationEntryKind;
+    show DockingStationEntryKind, MessageSaidAdmitted, decodeDecision;
+import 'package:is_relayed_event_vocabulary/is_relayed_event_vocabulary.dart'
+    show WhetherSaidByAPerson;
 import 'package:is_docking_station_entries/trajectory_followers.dart'
     show
         CallSettingsChosen,
@@ -100,6 +103,7 @@ import 'package:is_trajectory_os_user_vocabulary/is_trajectory_os_user_vocabular
 
 import 'approval_cards.dart' show PressOnMessage;
 import 'approvals.dart';
+import 'refusal_notices.dart';
 import 'decide_reach.dart'
     show
         CallChoiceDecision,
@@ -367,6 +371,23 @@ final class FlightDirectorEntryWriter
     }
   }
 
+  /// Writes [decision], the answer to an entry asking for a notice, and
+  /// returns its entry; or null when the logbook won't keep this one, as when
+  /// its trajectory has closed. Any other refusal throws.
+  Future<ObjectId?> writeRefusalNoticeDecision(
+    RefusalNoticeDecision decision,
+  ) async {
+    try {
+      return await _sendUntilKept(
+        RefusalNoticeDecision.kind,
+        decision.toEntryBody(),
+      );
+    } on LogbookRefused catch (e) {
+      if (e.reach == RefusalReach.everyWriteLikeIt) rethrow;
+      return null;
+    }
+  }
+
   /// Writes [request], which asks a connector to draw a post, and returns
   /// its entry. The same request written again is the same entry. Null when
   /// the logbook can't keep its bytes; any other refusal throws.
@@ -620,6 +641,35 @@ FlightDirectorDecisionOnAction? _decisionOnAction(
   }
 }
 
+/// The answer to an entry asking for a notice [body] holds; null when it
+/// holds another kind of decision, or can't be read.
+RefusalNoticeDecision? _refusalNoticeDecision(Uint8List body) {
+  try {
+    return switch (FlightDirectorDecisionEntry.readFromHistory(
+      body,
+      modelDrivers: const [], // a notice goes to no model driver
+    )) {
+      final RefusalNoticeDecision decision => decision,
+      FlightDirectorDecisionOnAction() ||
+      LiveTextPermission() ||
+      FlightDirectorRefusalOfUndecidedEntry() => null,
+    };
+  } on FormatException {
+    return null;
+  }
+}
+
+/// Whether [body], an entry of [kind] the docking station admitted, is
+/// something a person said.
+bool _saidByAPerson(Kind kind, Uint8List body) {
+  if (decodeDecision(kind, body) case MessageSaidAdmitted(
+    :final translatedEvent,
+  )) {
+    return translatedEvent.byAPerson == WhetherSaidByAPerson.saidByAPerson;
+  }
+  return false;
+}
+
 /// The `validUntil` of the allow [body] holds; null when it can't be read.
 DateTime? _validUntilOf(
   Uint8List body, {
@@ -632,9 +682,10 @@ DateTime? _validUntilOf(
     )) {
       FlightDirectorDecisionOnAction(decision: final Allow<Object> allow) =>
         allow.validUntil,
+      RefusalNoticePermission(:final validUntil) => validUntil,
       FlightDirectorDecisionOnAction() ||
       LiveTextPermission() ||
-      RefusalNoticeDecision() ||
+      NoRefusalNotice() ||
       FlightDirectorRefusalOfUndecidedEntry() => null,
     };
   } on FormatException {
@@ -801,6 +852,7 @@ final _allowedCallSettingsChoiceKind =
 final _refusedCallSettingsChoiceKind =
     FlightDirectorRefusedCallSettingsChoice.kind;
 final _approvalCardClosedKind = ApprovalCardClosed.kind;
+final _refusalNoticeAskedKind = RefusalNoticeAsked.kind;
 final _servingKind = Kind.driverProcessServing;
 final _stoppedKind = Kind.driverProcessStopped;
 final _modelRequestKind = ModelRequestFromPieces.kind;
@@ -828,6 +880,7 @@ final kindsTheFlightDirectorReads = {
   _modelRequestKind,
   _modelRequestPieceKind,
   _approvalCardClosedKind,
+  _refusalNoticeAskedKind,
 };
 
 /// [kindsTheFlightDirectorReads], and the kind each of [platforms]'
@@ -1179,6 +1232,9 @@ Future<void> runFlightDirectorService({
   personWhoMayOkay,
   required Future<EntryId> Function(ApprovalCardClosed end)
   writeApprovalCardClosed,
+  required NoticeRules? Function(TrajectoryId trajectory) onRefusalNotice,
+  required Future<ObjectId?> Function(RefusalNoticeDecision decision)
+  writeRefusalNoticeDecision,
   required Future<EntryId?> Function(DrawingRequest request)
   writeDrawingRequest,
   required Future<String?> Function(LiveTextPermission permission)
@@ -1281,6 +1337,16 @@ Future<void> runFlightDirectorService({
     changeValidFor: cardChangeValidFor,
   );
 
+  final notices = RefusalNotices(
+    rulesFor: onRefusalNotice,
+    cardSpeaksFor: approvals.cardSpeaksFor,
+  );
+
+  // The entries asking for a notice read before the backlog is in, which may
+  // hold their answers further on.
+  final noticesAsked =
+      <({EntryId asked, TrajectoryId trajectory, EntryId proposal})>[];
+
   // The trajectory of each approval card allowed, by its proposal.
   final cardOn = <EntryId, TrajectoryId>{};
 
@@ -1321,6 +1387,7 @@ Future<void> runFlightDirectorService({
   // [decision] is in the logbook, as this service wrote it or read it back.
   void noteDecision(FlightDirectorDecisionOnAction decision) {
     approvals.decided(decision);
+    notices.decided(decision);
     if (decision.decision case AllowedPost(granted: ApprovalCardGrant())) {
       cardOn[decision.proposed] = decision.trajectoryId;
     }
@@ -1337,6 +1404,33 @@ Future<void> runFlightDirectorService({
     validUntil == null ? Duration.zero : _untilPast(validUntil, now()),
     _ExpiryDue(proposed, decision, attempt: 0),
   );
+
+  // Answers [asked], an entry on [trajectory] asking for a notice about
+  // [proposal]. Nothing waits on the answer.
+  Future<void> answerNoticeAsked(
+    EntryId asked, {
+    required TrajectoryId trajectory,
+    required EntryId proposal,
+  }) async {
+    if (notices.isAnswered(asked)) return;
+    final decision = notices.answer(
+      asked,
+      trajectory: trajectory,
+      proposal: proposal,
+      validUntil: now().toUtc().add(allowValidFor),
+    );
+    final kept = await writeRefusalNoticeDecision(decision);
+    if (kept == null) {
+      notices.cannotAnswer(asked);
+      say('${asked.hex}: the logbook takes no answer to its notice');
+      return;
+    }
+    notices.answered(decision);
+    say('${asked.hex}: ${decision.describe()}');
+    if (decision case RefusalNoticePermission(:final validUntil)) {
+      expireUntaken(asked, kept, validUntil);
+    }
+  }
 
   // Call-settings judging: the trajectory a relayed event's
   // own admission named it onto — the choice names only the event, never
@@ -2074,6 +2168,14 @@ Future<void> runFlightDirectorService({
             await considerUnlessAnswered(entry);
           }
           buffered.clear();
+          for (final (:asked, :trajectory, :proposal) in noticesAsked) {
+            await answerNoticeAsked(
+              asked,
+              trajectory: trajectory,
+              proposal: proposal,
+            );
+          }
+          noticesAsked.clear();
           dropUnneededDrawings();
           // Decisions whose proposal was never buffered (the gate shut, or
           // its trajectory no longer live) are finished here. Answering one
@@ -2088,6 +2190,7 @@ Future<void> runFlightDirectorService({
               :final kind,
               :final id,
               :final entryId,
+              :final body,
               recorded: final recorded,
             )
             when kind == _admittedKind:
@@ -2115,6 +2218,7 @@ Future<void> runFlightDirectorService({
               event: final event,
               trajectory: final trajectoryId,
             ):
+              if (_saidByAPerson(kind, body)) notices.personWrote(trajectoryId);
               await admit(event, trajectoryId);
             case VerdictGoesOnTrajectory<TrajectoryMakeup, RulesTable>(
               :final event,
@@ -2264,6 +2368,7 @@ Future<void> runFlightDirectorService({
             break;
           }
           approvals.trajectoryClosed(closed);
+          notices.trajectoryClosed(closed);
           // A closed trajectory's model calls can no longer be allowed.
           modelRequestEntriesOf.remove(closed);
           if (trajectories.containsKey(closed)) break;
@@ -2285,8 +2390,13 @@ Future<void> runFlightDirectorService({
           // call's allow, and nothing waits on it. Its chain is left out of
           // [proposalOfChainEntry], so its take and outcome are passed over.
           if (parsed.head case AllowHead(liveText: true)) break;
+          final notice = _refusalNoticeDecision(body);
+          if (notice != null) notices.answered(notice);
+          // Nobody waits to hear that there is no notice.
+          if (notice is NoRefusalNotice) break;
           // A decision attaches to its proposal by naming it, and the
-          // logbook checked that name when it kept the entry.
+          // logbook checked that name when it kept the entry. A notice's
+          // names the entry that asked, and is taken and ends the same way.
           final proposal = EntryId.parse(parsed.proposal.hex)!; // same digest
           proposalOfChainEntry[id] = proposal;
           if (_decisionOnAction(
@@ -2360,6 +2470,7 @@ Future<void> runFlightDirectorService({
           }
           answered.add(proposal);
           decidedUnanswered.remove(proposal);
+          notices.ended(proposal, body);
           if (cardOn.remove(proposal) case final trajectory?) {
             for (final press in approvals.cardEnded(
               proposal,
@@ -2509,6 +2620,12 @@ Future<void> runFlightDirectorService({
               place: place,
               action: action,
             );
+            notices.proposed(
+              entryId,
+              trajectory: onTrajectory,
+              place: place,
+              action: action,
+            );
           }
           if (caughtUp) {
             await considerUnlessAnswered(entry);
@@ -2621,6 +2738,35 @@ Future<void> runFlightDirectorService({
                 '${id.hex}: approval card end unreadable: ${e.message}';
             say(line);
             await writeLogbookEntry(line);
+          }
+
+        case Entry(:final id, :final kind, :final entryId, :final body)
+            when kind == _refusalNoticeAskedKind:
+          final trajectory = entryIndex.trajectoryOf(id);
+          final asked = RefusalNoticeAsked.decode(body);
+          if (trajectory != null && asked != null) {
+            notices.asked(
+              entryId,
+              trajectory: trajectory,
+              about: asked.proposed,
+            );
+          }
+          if (trajectory == null || asked == null) {
+            final line = '${id.hex}: not an entry asking for a notice';
+            say(line);
+            await writeLogbookEntry(line);
+          } else if (caughtUp) {
+            await answerNoticeAsked(
+              entryId,
+              trajectory: trajectory,
+              proposal: asked.proposed,
+            );
+          } else {
+            noticesAsked.add((
+              asked: entryId,
+              trajectory: trajectory,
+              proposal: asked.proposed,
+            ));
           }
 
         case Entry():

@@ -76,6 +76,14 @@ before both is held until they do, or refused once the trajectory closes.
 - A **closed card** is replaced, when the loop proposes it, by one with no
   buttons that says how it ended. A driver has 30 seconds to take that change,
   or `CARD_CHANGE_VALID_FOR_SECONDS`.
+- A `refusal-notice-asked` entry asks for the conversation to be **told that a
+  reply wasn't sent**, or that a model call brought back no answer. The
+  service checks that in its own record, and answers the entry with leave for
+  a driver to post one of its own fixed sentences
+  ([`refusal_sentences.dart`](lib/src/refusal_sentences.dart)), or with why
+  nobody is told: the rules' setting or limit for that place, no row, or an
+  approval card that says it already. Each reply has one notice at most, and
+  nothing waits on the answer.
 - A **call-settings choice** is judged against the newest rules version,
   for the trajectory its event was admitted onto (named by the event's
   own entry).

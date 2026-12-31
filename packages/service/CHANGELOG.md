@@ -30,6 +30,11 @@
   `onApprovalCard`, `personWhoMayOkay` and `writeApprovalCardClosed`; `onRun`,
   `onWebRequests` and `onFetch` answer a `Ruled`. New setting:
   `CARD_CHANGE_VALID_FOR_SECONDS`, 30 when unset.
+- A conversation can be told that a reply wasn't sent or a model call failed,
+  in the service's own words, when the loop asks (`refusal-notice-asked`).
+  `runFlightDirectorService` takes `onRefusalNotice` and
+  `writeRefusalNoticeDecision`. The rules' notice row, setting and limit for
+  each place apply.
 - On the r5 vocabularies, among them rules table format v6. A person's
   verdict on an approval card answers it.
 

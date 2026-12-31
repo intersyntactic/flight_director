@@ -32,6 +32,8 @@ import 'package:is_web_request_vocabulary/is_web_request_vocabulary.dart'
         RedirectRule,
         ResponseBodyRule;
 
+import 'refusal_notices.dart' show NoticeRules;
+
 /// The [FlightDirectorAllowedCallSettingsChoice] a trajectory's newest
 /// allowed choice was written as, and the entry itself: what
 /// [RulesVersion.callSettingsGrantFor] carries through untouched as its
@@ -249,6 +251,20 @@ final class GrantsReaches {
   CardGrants? onApprovalCard(TrajectoryId trajectory, {EntryId? under}) =>
       (under == null ? _rulesVersion : _everyVersion[under])
           ?.approvalCardGrantFor(at: _atOf[trajectory]);
+
+  /// What the rules in force say of telling the trajectory's conversation what
+  /// was refused; null when there are none.
+  NoticeRules? onRefusalNotice(TrajectoryId trajectory) {
+    final at = _atOf[trajectory];
+    return switch (_rulesVersion) {
+      null => null,
+      final rules => (
+        told: rules.refusalsToldAt(at),
+        most: rules.noticeLimitAt(at),
+        row: rules.refusalNoticeGrantFor(at: at),
+      ),
+    };
+  }
 
   /// The person [from] belongs to, when their okay meets everything [needed]
   /// asks for under the rules in force; null when it doesn't.

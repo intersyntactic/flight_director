@@ -185,6 +185,9 @@ enum NoNoticeBecause {
   /// nothing.
   nothingToTell('it names no reply or model call here that came to nothing'),
 
+  /// A notice about it went out already.
+  alreadyTold('it was told already'),
+
   /// People see it another way, such as on an approval card.
   shownAnotherWay('people here see it another way'),
 

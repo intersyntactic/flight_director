@@ -235,6 +235,17 @@ final class ApprovalCards {
   /// one never allowed or never posted.
   HowApprovalCardClosed? howClosed(EntryId card) => _cards[card]?.end?.how;
 
+  /// How the card about the action first proposed as [deniedProposal] closed,
+  /// its `closed` null while it is open; null when there is no such card, or
+  /// it was never posted.
+  ({HowApprovalCardClosed? closed})? endOfCardAbout(EntryId deniedProposal) =>
+      switch (_cards.values
+          .where((c) => c.deniedProposal == deniedProposal)
+          .firstOrNull) {
+        null => null,
+        final card => (closed: card.end?.how),
+      };
+
   /// Whether a card already asks, or asked, about the action first proposed
   /// as [deniedProposal].
   bool asksAbout(EntryId deniedProposal) =>

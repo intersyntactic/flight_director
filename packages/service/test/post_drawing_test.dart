@@ -246,6 +246,8 @@ void main() {
         onApprovalCard: grants.onApprovalCard,
         personWhoMayOkay: grants.personWhoMayOkay,
         rulesInForce: () => grants.rulesInForce,
+        onRefusalNotice: grants.onRefusalNotice,
+        writeRefusalNoticeDecision: entries.writeRefusalNoticeDecision,
         writeApprovalCardClosed: entries.writeApprovalCardClosed,
         writeLiveTextPermission: entries.writeLiveTextPermission,
         writeOutcomeExtending: entries.writeOutcomeExtending,

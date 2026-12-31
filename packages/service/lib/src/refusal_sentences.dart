@@ -8,10 +8,15 @@ import 'package:is_conversation_vocabulary/is_conversation_vocabulary.dart'
 import 'package:is_flight_rules/is_flight_rules.dart';
 
 /// The notice that the agent's reply wasn't sent, denied for [why], or null
-/// when it was allowed and still wasn't sent. No notice at all when an
-/// approval card tells people instead.
+/// when it was allowed and still wasn't sent. No notice at all when a person
+/// refused it, which its approval card says. One waiting on a person has a
+/// notice when no card asks them.
 RefusalNotice? noticeOfReplyNotSent(DenialReason? why) => switch (why) {
-  WaitsOnPerson() || RefusedByPerson() => null,
+  RefusedByPerson() => null,
+  WaitsOnPerson() => _ends(
+    "The agent's reply wasn't sent, because it needs someone's approval, and "
+    "that can't be asked for here.",
+  ),
   NoRowCovers() || GrantWithdrawn() => _ends(
     "The agent's reply wasn't sent, because the rules here don't allow it.",
   ),

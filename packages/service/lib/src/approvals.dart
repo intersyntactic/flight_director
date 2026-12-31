@@ -484,6 +484,28 @@ final class Approvals {
         (trajectory: on.trajectory, card: card, answerBy: answerBy),
   ];
 
+  /// Whether a card tells people what became of the action proposed as
+  /// [proposal], at [place]: it is open, or closed on a refusal or with nobody
+  /// answering. Not when no card was posted, or its action was approved and
+  /// then failed.
+  bool cardSpeaksFor(
+    TrajectoryId trajectory,
+    EntryId proposal,
+    PlaceInTrajectory place,
+  ) {
+    final on = _on[trajectory];
+    final first = place is ProposedAgainAfterVerdict
+        ? on?.firstAt[place.first]
+        : proposal;
+    return on != null &&
+        first != null &&
+        switch (on.cards.endOfCardAbout(first)) {
+          (closed: null) ||
+          (closed: ClosedByRefusal() || ClosedByTimeout()) => true,
+          (closed: ClosedByApproval()) || null => false,
+        };
+  }
+
   /// Nothing more goes out on [trajectory].
   void trajectoryClosed(TrajectoryId trajectory) => _on.remove(trajectory);
 
