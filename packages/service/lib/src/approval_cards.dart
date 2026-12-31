@@ -152,6 +152,10 @@ final class ApprovalCards {
   }) {
     final card = _cards.values.where((c) => c.message == press.on).firstOrNull;
     if (card == null) {
+      // Only a card that has yet to become a message can make sense of it.
+      if (!_cards.values.any((c) => c.message == null && c.end == null)) {
+        return null;
+      }
       _early.add(press);
       if (_early.length > _mostPressesKept) _early.removeAt(0);
       return null;
@@ -223,6 +227,12 @@ final class ApprovalCards {
   /// as [deniedProposal].
   bool asksAbout(EntryId deniedProposal) =>
       _cards.values.any((c) => c.deniedProposal == deniedProposal);
+
+  /// Each card nobody has answered whose time hasn't been called.
+  Iterable<({EntryId card, DateTime answerBy})> get open => [
+    for (final card in _cards.values)
+      if (card.end == null) (card: card.id, answerBy: card.answerBy),
+  ];
 
   /// An action was allowed on [approval], which lets through no other.
   void spent(EntryId approval) => _spent.add(approval);

@@ -282,6 +282,74 @@ DrawnPost drawingOf(
   ],
 )!;
 
+/// An approval card through the web driver on [trajectory], in the Teams
+/// conversation named [conversation].
+ApprovalCardGrant approvalCardOn(
+  TrajectoryId trajectory, {
+  String conversation = 'c',
+}) {
+  CardField field(String label, String value) =>
+      CardField.of(CardLabel.parse(label)!, value)!;
+  final shape = switch (PostShape.fromJson(
+    JsonValue.parse({
+      ..._carriedBy('web-driver', toConversation: false),
+      'approvalCard': {
+        'escapeTables': {'plain': <String, Object?>{}},
+        'body': {
+          'object': {
+            'blocks': {
+              'list': [
+                for (final of in const ['whatItDoes', 'change'])
+                  {
+                    'eachField': {
+                      'of': of,
+                      'show': [
+                        {'fieldLabel': <String, Object?>{}},
+                        {
+                          'fieldValue': {'escape': 'plain', 'maxLength': 200},
+                        },
+                      ],
+                    },
+                  },
+                {
+                  'why': {'escape': 'plain', 'maxLength': 200},
+                },
+              ],
+            },
+            for (final button in const ['approve', 'refuse'])
+              button: {'cardSecret': button},
+          },
+        },
+      },
+    }),
+  )) {
+    final ApprovalCardShape shape => shape,
+    OrdinaryPostShape() ||
+    LiveTextShape() ||
+    NoticeShape() => throw StateError('not a card'),
+  };
+  return switch (ApprovalCardGrant.of(
+    shape: shape,
+    to: PostEndpoint.of(PlatformName.parse('teams')!, {
+      conversationPin: conversation,
+    })!,
+    asAccount: hart,
+    trajectory: trajectory,
+    content: ApprovalCardContent.showing(
+      why: PostText.parse('the customer asked')!,
+      whatItDoes: [field('Effect', 'opens an issue')],
+      change: [field('Request', 'POST /issues')],
+    )!,
+    cardSecrets: ApprovalCardSecrets.of(
+      approve: ApprovalCardSecret.ofBytes(List.filled(32, 1))!,
+      refuse: ApprovalCardSecret.ofBytes(List.filled(32, 2))!,
+    )!,
+  )) {
+    CardGranted(:final grant) => grant,
+    CardNotGranted(:final why) => throw StateError('$why'),
+  };
+}
+
 /// An okay from a person a row names.
 final byPerson = AllowedByPerson(
   PersonName.parse('nick')!,

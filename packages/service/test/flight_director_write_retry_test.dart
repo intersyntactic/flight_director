@@ -102,6 +102,8 @@ FlightDirectorDecisionOnAction _decided({
       onWebRequests: _unexpected,
       onFetch: _unexpected,
       onModelCall: _unexpected,
+      onApprovalCard: (_) =>
+          const Refuse(RefusedByRules('no card is posted here')),
       onPost: _unexpected,
     ),
     NotAProposalToDecide(:final why) => throw StateError(why),

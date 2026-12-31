@@ -62,6 +62,8 @@ final class _RecordsSends implements SendsToTheLogbook {
       onWebRequests: _notProposed,
       onFetch: _notProposed,
       onModelCall: _notProposed,
+      onApprovalCard: (_) =>
+          const Refuse(RefusedByRules('no card is posted here')),
       onPost: _notProposed,
     ),
     NotAProposalToDecide(:final why) => throw StateError(why),
@@ -114,6 +116,9 @@ _runOver(
     writeRefusal: writer.writeRefusal,
     writeLogbookEntry: writer.writeLogbookEntry,
     writeDrawingRequest: writer.writeDrawingRequest,
+    onApprovalCard: (_) => null,
+    personWhoMayOkay: (_, _) => null,
+    writeApprovalCardClosed: (_) => throw StateError('no card is posted here'),
     writeLiveTextPermission: writer.writeLiveTextPermission,
     writeOutcomeExtending: writer.writeOutcomeExtending,
     writeAllowedCallSettingsChoice: writer.writeAllowedCallSettingsChoice,

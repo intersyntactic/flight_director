@@ -143,6 +143,7 @@ FlightDirectorDecisionOnAction decide(
   FetchRuling? fetch,
   ModelCallRuling? model,
   PostRuling? post,
+  ApprovalCardRuling? card,
   ModelDriver? Function(Account account)? modelDriverOf,
   Agency? deciderAgency,
 }) => proposal.decided(
@@ -183,6 +184,8 @@ FlightDirectorDecisionOnAction decide(
         CallGoesAsStartingModel(sonnet, rules: rules),
         entries: EntriesReadFromTrajectory(trajectoryId, modelEntries.entries),
       ),
+  onApprovalCard: (_) =>
+      card ?? const Refuse(RefusedByRules('no card is posted here')),
   onPost: (_) => post ?? grantOf(drawingOf(['done'])),
 );
 
@@ -791,8 +794,8 @@ void main() {
     }
   });
 
-  test('an approval card is refused, since none can be posted yet', () {
-    final decision = decide(
+  group('an approval card', () {
+    Decision decided(ApprovalCardRuling? card) => decide(
       proposalOf(
         PostApprovalCardAction(
           deniedProposal: fixtureEntryId('a denied proposal'),
@@ -800,11 +803,40 @@ void main() {
         ),
         at: teamsAddress,
       ),
+      card: card,
     ).decision;
-    expect(switch (decision) {
-      Deny(reason: RefusedByRules(:final why)) => why,
-      _ => null,
-    }, 'no approval card can be posted yet');
+
+    test("goes to its trajectory's own conversation, by its row", () {
+      expect(
+        decided(GrantApprovalCard(approvalCardOn(trajectoryId), by: byRow)),
+        isA<AllowedPost>()
+            .having((p) => p.driver, 'driver', WebDriver.web)
+            .having((p) => p.by, 'by', byRow),
+      );
+    });
+
+    test('is refused when the ruling refuses it', () {
+      expect(
+        decided(null),
+        isA<Deny>().having((d) => d.why, 'why', 'no card is posted here'),
+      );
+    });
+
+    test('for another trajectory or conversation is denied', () {
+      for (final card in [
+        approvalCardOn(idOf('another root')),
+        approvalCardOn(trajectoryId, conversation: 'another'),
+      ]) {
+        expect(
+          decided(GrantApprovalCard(card, by: byRow)),
+          isA<Deny>().having(
+            (d) => d.reason,
+            'reason',
+            isA<DrawingDoesNotFitShape>(),
+          ),
+        );
+      }
+    });
   });
 
   test('a post never blocks and is never blocked', () {
