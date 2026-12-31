@@ -13,8 +13,7 @@ import 'package:is_account_vocabulary/is_account_vocabulary.dart' show Account;
 import 'package:is_action_vocabulary/is_action_vocabulary.dart';
 import 'package:is_agent_loop_entries/is_agent_loop_entries.dart';
 import 'package:is_content_id/is_content_id.dart' show ObjectId;
-import 'package:is_conversation_vocabulary/is_conversation_vocabulary.dart'
-    hide CardApproved, CardRefused, CardTimedOut;
+import 'package:is_conversation_vocabulary/is_conversation_vocabulary.dart';
 import 'package:is_docking_station_entries/is_docking_station_entries.dart'
     show
         OperatorName,
@@ -658,7 +657,7 @@ void main() {
     expect(end.deniedProposal, card.denied);
     expect(
       end.how,
-      isA<CardApproved>().having((h) => h.person, 'person', _hart),
+      isA<ClosedByApproval>().having((h) => h.person, 'person', _hart),
     );
   });
 
@@ -672,7 +671,7 @@ void main() {
       await asking.decide(_changeA, _again(0)),
       isA<Deny>().having((d) => d.reason, 'reason', isA<RefusedByPerson>()),
     );
-    expect(asking.cardEnds.single.how, isA<CardRefused>());
+    expect(asking.cardEnds.single.how, isA<ClosedByRefusal>());
   });
 
   group('a press ends nothing when it', () {
@@ -736,7 +735,7 @@ void main() {
     asking.clock.advance(_answerWithin - const Duration(seconds: 1));
     expect(await asking.decide(_changeA, _again(1)), _waitsOnHart);
     asking.clock.advance(const Duration(seconds: 2));
-    expect((await asking.cardEnd()).how, isA<CardTimedOut>());
+    expect((await asking.cardEnd()).how, isA<ClosedByTimeout>());
     asking.press(card.secrets.approve);
     expect(
       await asking.decide(_changeA, _again(2)),
@@ -1004,7 +1003,7 @@ void main() {
         asking.clock.advance(const Duration(milliseconds: 1));
         return asking.cardEnds.firstOrNull;
       });
-      expect(asking.cardEnds.single.how, isA<CardTimedOut>());
+      expect(asking.cardEnds.single.how, isA<ClosedByTimeout>());
     });
   });
 

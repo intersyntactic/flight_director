@@ -25,10 +25,10 @@ void main() {
       ApprovalCardClosed.fromEntryBody(closed(how).toEntryBody());
 
   test('one approved reads back as approved, by that person', () {
-    final back = readBack(CardApproved(nick, press: press));
+    final back = readBack(ClosedByApproval(nick, press: press));
     expect(
       back.how,
-      isA<CardApproved>()
+      isA<ClosedByApproval>()
           .having((h) => h.person, 'person', nick)
           .having((h) => h.press, 'press', press),
     );
@@ -40,20 +40,20 @@ void main() {
 
   test('one refused never reads back as approved', () {
     expect(
-      readBack(CardRefused(nick, press: press)).how,
-      isA<CardRefused>()
+      readBack(ClosedByRefusal(nick, press: press)).how,
+      isA<ClosedByRefusal>()
           .having((h) => h.person, 'person', nick)
           .having((h) => h.press, 'press', press),
     );
   });
 
   test('one nobody answered names no one', () {
-    expect(readBack(const CardTimedOut()).how, isA<CardTimedOut>());
+    expect(readBack(const ClosedByTimeout()).how, isA<ClosedByTimeout>());
   });
 
   group('refuses', () {
     final body = utf8.decode(
-      closed(CardApproved(nick, press: press)).toEntryBody(),
+      closed(ClosedByApproval(nick, press: press)).toEntryBody(),
     );
     for (final (name, changed) in [
       ('a key it does not write', body.replaceFirst('{', '{"more":1,')),

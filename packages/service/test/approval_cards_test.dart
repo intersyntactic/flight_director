@@ -95,7 +95,7 @@ void main() {
     expect(end.action, _action);
     expect(
       end.how,
-      isA<CardApproved>()
+      isA<ClosedByApproval>()
           .having((h) => h.person, 'person', _nick)
           .having((h) => h.press, 'press', _bytes('a press')),
     );
@@ -173,7 +173,7 @@ void main() {
     const instant = Duration(microseconds: 1);
     expect(cards.timeUp(_card, now: _answerBy.subtract(instant)), isNull);
     final end = cards.timeUp(_card, now: _answerBy)!;
-    expect(end.how, isA<CardTimedOut>());
+    expect(end.how, isA<ClosedByTimeout>());
     cards.closed(end, entry: _entry('the end'));
     expect(outcome(), isA<AnswerTooLate>());
     expect(cards.timeUp(_card, now: _answerBy), isNull);

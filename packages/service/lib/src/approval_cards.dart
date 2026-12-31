@@ -11,9 +11,9 @@ import 'package:is_docking_station_entries/trajectory_followers.dart'
 import 'package:is_flight_director_entries/is_flight_director_entries.dart'
     show
         ApprovalCardClosed,
-        CardApproved,
-        CardRefused,
-        CardTimedOut,
+        ClosedByApproval,
+        ClosedByRefusal,
+        ClosedByTimeout,
         HowApprovalCardClosed;
 import 'package:is_node_vocabulary/is_node_vocabulary.dart'
     show ActorId, EntryId, PersonName, TrajectoryId;
@@ -169,11 +169,11 @@ final class ApprovalCards {
     final person = mayOkay(press.from, card.deniedProposal);
     if (person == null) return null;
     return _closing(card, switch (press.verdict) {
-      ShownMessageVerdictKind.approved => CardApproved(
+      ShownMessageVerdictKind.approved => ClosedByApproval(
         person,
         press: press.event,
       ),
-      ShownMessageVerdictKind.heldOff => CardRefused(
+      ShownMessageVerdictKind.heldOff => ClosedByRefusal(
         person,
         press: press.event,
       ),
@@ -185,7 +185,7 @@ final class ApprovalCards {
   ApprovalCardClosed? timeUp(EntryId card, {required DateTime now}) =>
       switch (_cards[card]) {
         final card? when card.end == null && !now.isBefore(card.answerBy) =>
-          _closing(card, const CardTimedOut()),
+          _closing(card, const ClosedByTimeout()),
         _ => null,
       };
 
@@ -207,16 +207,16 @@ final class ApprovalCards {
     return switch (card.end) {
       null when card.action != action => const NotWhatTheCardShowed(),
       null => const WaitingForAnswer(),
-      (entry: _, how: CardTimedOut()) => const AnswerTooLate(),
-      (:final entry, how: CardRefused(:final person)) => Refused(
+      (entry: _, how: ClosedByTimeout()) => const AnswerTooLate(),
+      (:final entry, how: ClosedByRefusal(:final person)) => Refused(
         person,
         approval: entry,
       ),
-      (:final entry, how: CardApproved()) when _spent.contains(entry) =>
+      (:final entry, how: ClosedByApproval()) when _spent.contains(entry) =>
         const ApprovalSpent(),
-      (entry: _, how: CardApproved()) when card.action != action =>
+      (entry: _, how: ClosedByApproval()) when card.action != action =>
         const NotWhatTheCardShowed(),
-      (:final entry, how: CardApproved(:final person)) => Approved(
+      (:final entry, how: ClosedByApproval(:final person)) => Approved(
         person,
         approval: entry,
       ),
