@@ -231,7 +231,10 @@ OrdinaryPostShape postShapeFor(String driver, {bool toConversation = false}) =>
       }),
     )) {
       final OrdinaryPostShape shape => shape,
-      ApprovalCardShape() || LiveTextShape() => throw StateError('not a post'),
+      ApprovalCardShape() ||
+      LiveTextShape() ||
+      AnsweredCardShape() ||
+      NoticeShape() => throw StateError('not a post'),
     };
 
 /// The shape live text goes to the pinned conversation in, through xflow's
@@ -248,7 +251,9 @@ final liveTextShape = switch (PostShape.fromJson(
 )) {
   final LiveTextShape shape => shape,
   OrdinaryPostShape() ||
-  ApprovalCardShape() => throw StateError('not live text'),
+  ApprovalCardShape() ||
+  AnsweredCardShape() ||
+  NoticeShape() => throw StateError('not live text'),
 };
 
 /// The conversation every trajectory in these tests that posts is on.
@@ -278,6 +283,127 @@ DrawnPost drawingOf(
       MessageContents.fromJson(JsonValue.parse({place: text})),
   ],
 )!;
+
+/// An approval card through the web driver on [trajectory], in the Teams
+/// conversation named [conversation].
+ApprovalCardGrant approvalCardOn(
+  TrajectoryId trajectory, {
+  String conversation = 'c',
+}) {
+  CardField field(String label, String value) =>
+      CardField.of(CardLabel.parse(label)!, value)!;
+  final shape = switch (PostShape.fromJson(
+    JsonValue.parse({
+      ..._carriedBy('web-driver', toConversation: false),
+      'approvalCard': {
+        'escapeTables': {'plain': <String, Object?>{}},
+        'body': {
+          'object': {
+            'blocks': {
+              'list': [
+                for (final of in const ['whatItDoes', 'change'])
+                  {
+                    'eachField': {
+                      'of': of,
+                      'show': [
+                        {'fieldLabel': <String, Object?>{}},
+                        {
+                          'fieldValue': {'escape': 'plain', 'maxLength': 200},
+                        },
+                      ],
+                    },
+                  },
+                {
+                  'why': {'escape': 'plain', 'maxLength': 200},
+                },
+              ],
+            },
+            for (final button in const ['approve', 'refuse'])
+              button: {'cardSecret': button},
+          },
+        },
+      },
+    }),
+  )) {
+    final ApprovalCardShape shape => shape,
+    OrdinaryPostShape() ||
+    LiveTextShape() ||
+    AnsweredCardShape() ||
+    NoticeShape() => throw StateError('not a card'),
+  };
+  return switch (ApprovalCardGrant.of(
+    shape: shape,
+    to: PostEndpoint.of(PlatformName.parse('teams')!, {
+      conversationPin: conversation,
+    })!,
+    asAccount: hart,
+    trajectory: trajectory,
+    content: ApprovalCardContent.showing(
+      why: PostText.parse('the customer asked')!,
+      whatItDoes: [field('Effect', 'opens an issue')],
+      change: [field('Request', 'POST /issues')],
+    )!,
+    cardSecrets: ApprovalCardSecrets.of(
+      approve: ApprovalCardSecret.ofBytes(List.filled(32, 1))!,
+      refuse: ApprovalCardSecret.ofBytes(List.filled(32, 2))!,
+    )!,
+  )) {
+    CardGranted(:final grant) => grant,
+    CardNotGranted(:final why) => throw StateError('$why'),
+  };
+}
+
+/// What replaces [card] once Nick approved it.
+AnsweredCardGrant answeredCardOf(ApprovalCardGrant card) {
+  const style = {'escape': 'plain', 'maxLength': 200};
+  final shape = switch (PostShape.fromJson(
+    JsonValue.parse({
+      ..._carriedBy('web-driver', toConversation: false),
+      'answeredCard': {
+        'escapeTables': {'plain': <String, Object?>{}},
+        'body': {
+          'object': {
+            'changes': {'changedMessage': <String, Object?>{}},
+            'blocks': {
+              'list': [
+                {'result': style},
+                for (final of in const ['whatItDoes', 'change'])
+                  {
+                    'eachField': {
+                      'of': of,
+                      'show': [
+                        {'fieldLabel': <String, Object?>{}},
+                        {'fieldValue': style},
+                      ],
+                    },
+                  },
+                {'why': style},
+              ],
+            },
+          },
+        },
+      },
+    }),
+  )) {
+    final AnsweredCardShape shape => shape,
+    OrdinaryPostShape() ||
+    ApprovalCardShape() ||
+    LiveTextShape() ||
+    NoticeShape() => throw StateError('not an answered card'),
+  };
+  return switch (AnsweredCardGrant.of(
+    shape: shape,
+    card: card,
+    posted: PostedMessage.answering(
+      card.to,
+      ServerAssignedMessageId.parse('m1')!,
+    ),
+    result: CardApproved(CardPersonName.of('Nick')!),
+  )) {
+    AnsweredCardGranted(:final grant) => grant,
+    AnsweredCardNotGranted(:final why) => throw StateError('$why'),
+  };
+}
 
 /// An okay from a person a row names.
 final byPerson = AllowedByPerson(

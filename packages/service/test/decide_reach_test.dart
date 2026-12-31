@@ -130,16 +130,20 @@ final _needsHartsOkay = NeedsOkayFrom(
   answerWithin: AnswerWithin.ofSeconds(60)!,
 );
 
-/// Refused because its row needs an okay, which nothing can ask for yet.
-final _refusedForAnOkay = isA<Refuse>().having(
-  (r) => r.reason,
-  'reason',
-  isA<RefusedByRules>().having(
-    (r) => r.why,
-    'why',
-    contains("a person's okay"),
-  ),
-);
+/// May go once Hart okays it, and not before.
+final _onceHartOkays = isA<RuledOnceOkayed<Object?>>()
+    .having((r) => r.needed.people, 'people', {_hart})
+    .having(
+      (r) => r.needed.answerWithin,
+      'answerWithin',
+      const Duration(seconds: 60),
+    );
+
+/// What [ruled] rules now; [ruled] itself when it waits on a person.
+Object? _ruledNow<R>(Ruled<R> ruled) => switch (ruled) {
+  RuledNow(:final ruling) => ruling,
+  RuledOnceOkayed() => ruled,
+};
 
 GrantToMakeWebRequests _grantRequestsTo(Origin origin, String prefix) =>
     GrantToMakeWebRequests(
@@ -171,7 +175,7 @@ FetchAction _fetch(Origin origin, String path) => FetchAction(
 /// [ruling]'s attribution and redirect rule for each of [requests], in
 /// order; fails the test when [ruling] refused them.
 List<({AllowedByRowOrPerson by, RedirectRule rule})> _grantedBy(
-  WebRequestsRuling ruling,
+  Object? ruling,
   List<ProposedRequest> requests,
 ) => switch (ruling) {
   GrantWebRequests(:final ruleFor) => [
@@ -179,6 +183,7 @@ List<({AllowedByRowOrPerson by, RedirectRule rule})> _grantedBy(
       (by: ruleFor(request).by, rule: ruleFor(request).rule),
   ],
   Refuse(:final reason) => fail('refused: ${reason.why}'),
+  _ => fail('not a ruling on web requests: $ruling'),
 };
 
 /// The redirect rule that keeps every hop under [prefix] on [origin].
@@ -211,7 +216,7 @@ void main() {
             ],
           ),
         ).onWebRequests(_trajectory, _makes([_postTo(_site, '/v1/things/a')])),
-        _refusedForAnOkay,
+        _onceHartOkays,
       );
     });
 
@@ -229,7 +234,7 @@ void main() {
       ];
       expect(
         _grantedBy(
-          grants.onWebRequests(_trajectory, _makes(requests)),
+          _ruledNow(grants.onWebRequests(_trajectory, _makes(requests))),
           requests,
         ),
         [
@@ -255,7 +260,7 @@ void main() {
       ];
       expect(
         _grantedBy(
-          grants.onWebRequests(_trajectory, _makes(requests)),
+          _ruledNow(grants.onWebRequests(_trajectory, _makes(requests))),
           requests,
         ),
         [
@@ -274,12 +279,14 @@ void main() {
         ),
       );
       expect(
-        grants.onWebRequests(
-          _trajectory,
-          _makes([
-            _postTo(_site, '/v1/things/'),
-            _postTo(_otherSite, '/v1/things/'),
-          ]),
+        _ruledNow(
+          grants.onWebRequests(
+            _trajectory,
+            _makes([
+              _postTo(_site, '/v1/things/'),
+              _postTo(_otherSite, '/v1/things/'),
+            ]),
+          ),
         ),
         _refusedNoRowCovers,
       );
@@ -288,9 +295,11 @@ void main() {
     test('refuses with no rows at all', () {
       final grants = _grants(version: _rulesVersion());
       expect(
-        grants.onWebRequests(
-          _trajectory,
-          _makes([_postTo(_site, '/v1/things/')]),
+        _ruledNow(
+          grants.onWebRequests(
+            _trajectory,
+            _makes([_postTo(_site, '/v1/things/')]),
+          ),
         ),
         _refusedNoRowCovers,
       );
@@ -299,9 +308,11 @@ void main() {
     test('refuses when no rules version has ever been noted', () {
       final grants = _grants();
       expect(
-        grants.onWebRequests(
-          _trajectory,
-          _makes([_postTo(_site, '/v1/things/')]),
+        _ruledNow(
+          grants.onWebRequests(
+            _trajectory,
+            _makes([_postTo(_site, '/v1/things/')]),
+          ),
         ),
         isA<Refuse>().having((r) => r.reason, 'reason', isA<NoRulesEntry>()),
       );
@@ -353,7 +364,7 @@ void main() {
             ],
           ),
         ).onFetch(_trajectory, _fetch(_site, '/docs/a')),
-        _refusedForAnOkay,
+        _onceHartOkays,
       );
     });
 
@@ -375,7 +386,7 @@ void main() {
         ),
       );
       expect(
-        grants.onFetch(_trajectory, _fetch(_site, '/docs/page')),
+        _ruledNow(grants.onFetch(_trajectory, _fetch(_site, '/docs/page'))),
         _fetchGranted('docs', _staysUnder(_site, '/docs/')),
       );
     });
@@ -383,7 +394,7 @@ void main() {
     test('refuses a fetch under no matching row', () {
       final grants = _grants(version: _rulesVersion());
       expect(
-        grants.onFetch(_trajectory, _fetch(_otherSite, '/')),
+        _ruledNow(grants.onFetch(_trajectory, _fetch(_otherSite, '/'))),
         _refusedNoRowCovers,
       );
     });
@@ -409,17 +420,21 @@ void main() {
       );
 
       expect(
-        grants.onFetch(
-          _trajectory,
-          _fetch(_site, '/v1.0/drives/D/items/F:/a.docx:/content'),
+        _ruledNow(
+          grants.onFetch(
+            _trajectory,
+            _fetch(_site, '/v1.0/drives/D/items/F:/a.docx:/content'),
+          ),
         ),
         // A pattern bounds exactly the paths it spells, so it follows none.
         _fetchGranted('drive-file', const FollowsNoRedirect()),
       );
       expect(
-        grants.onFetch(
-          _trajectory,
-          _fetch(_site, '/v1.0/drives/D/items/OTHER/content'),
+        _ruledNow(
+          grants.onFetch(
+            _trajectory,
+            _fetch(_site, '/v1.0/drives/D/items/OTHER/content'),
+          ),
         ),
         _refusedNoRowCovers,
       );
@@ -450,7 +465,7 @@ void main() {
         ),
       );
       expect(
-        grants.onFetch(_trajectory, toFile(docPath)),
+        _ruledNow(grants.onFetch(_trajectory, toFile(docPath))),
         isA<GrantFetchSavingToFile>()
             .having((g) => g.by, 'by', _byRow('save-doc'))
             .having((g) => g.saves, 'saves', saves)
@@ -461,17 +476,23 @@ void main() {
     test('refuses a fetch to a file under a row that only fetches, and a '
         'plain fetch under a row that saves', () {
       expect(
-        _grants(
-          version: _rulesVersion(rules: [_fetchRow('fetch-doc', fileGrant())]),
-        ).onFetch(_trajectory, toFile(docPath)),
+        _ruledNow(
+          _grants(
+            version: _rulesVersion(
+              rules: [_fetchRow('fetch-doc', fileGrant())],
+            ),
+          ).onFetch(_trajectory, toFile(docPath)),
+        ),
         _refusedNoRowCovers,
       );
       expect(
-        _grants(
-          version: _rulesVersion(
-            rules: [_fetchRow('save-doc', fileGrant(savesToFile: saves))],
-          ),
-        ).onFetch(_trajectory, _fetch(_site, docPath)),
+        _ruledNow(
+          _grants(
+            version: _rulesVersion(
+              rules: [_fetchRow('save-doc', fileGrant(savesToFile: saves))],
+            ),
+          ).onFetch(_trajectory, _fetch(_site, docPath)),
+        ),
         _refusedNoRowCovers,
       );
     });
@@ -489,17 +510,19 @@ void main() {
             ],
           ),
         ).onFetch(_trajectory, toFile(docPath)),
-        _refusedForAnOkay,
+        _onceHartOkays,
       );
     });
 
     test("refuses a fetch to a file outside the row's pattern", () {
       expect(
-        _grants(
-          version: _rulesVersion(
-            rules: [_fetchRow('save-doc', fileGrant(savesToFile: saves))],
-          ),
-        ).onFetch(_trajectory, toFile('/v1.0/drives/D/items/OTHER/content')),
+        _ruledNow(
+          _grants(
+            version: _rulesVersion(
+              rules: [_fetchRow('save-doc', fileGrant(savesToFile: saves))],
+            ),
+          ).onFetch(_trajectory, toFile('/v1.0/drives/D/items/OTHER/content')),
+        ),
         _refusedNoRowCovers,
       );
     });
@@ -553,7 +576,7 @@ void main() {
     final docxMedia = MediaType.parse(docx.value)!;
     // A ruling with [file] built as docx on [builtOn], by default the
     // trajectory the send is decided for.
-    WebRequestsRuling ruled(
+    Object? ruled(
       ProposedRequest request, {
       List<Rule>? rules,
       TrajectoryId? builtOn,
@@ -570,7 +593,7 @@ void main() {
           outcome: builtOutcome,
         );
       }
-      return grants.onWebRequests(_trajectory, _makes([request]));
+      return _ruledNow(grants.onWebRequests(_trajectory, _makes([request])));
     }
 
     Matcher refusedAsNotBuilt() => isA<Refuse>().having(
@@ -625,14 +648,14 @@ void main() {
           sending('$inFolder$failing'),
           rules: [createRowThat(_needsHartsOkay)],
         ),
-        _refusedForAnOkay,
+        _onceHartOkays,
       );
     });
 
     test("a granted send relies on the outcome that built its file", () {
       expect(switch (ruled(sending('$inFolder$failing'))) {
         GrantWebRequests(:final reliedOn) => reliedOn,
-        Refuse(:final reason) => fail('refused: ${reason.why}'),
+        final other => fail('not granted: $other'),
       }, contains(builtOutcome));
     });
 
@@ -641,7 +664,7 @@ void main() {
       final request = sending('$inFolder$failing');
       final (:rule, :keeps, :sends, :by) = switch (ruled(request)) {
         GrantWebRequests(:final ruleFor) => ruleFor(request),
-        Refuse(:final reason) => fail('refused: ${reason.why}'),
+        final other => fail('not granted: $other'),
       };
       expect(rule, const FollowsNoRedirect());
       expect(keeps, keepsId);
@@ -800,7 +823,7 @@ void main() {
       final grants = _grants(makeup: _makeup(programsItMayRun: [drawing]))
         ..noteProgramDriverServing(_suit1Driver, _runA, folder);
       expect(
-        grants.onRun(_trajectory, suitNumbered(1), runningDrawing),
+        _ruledNow(grants.onRun(_trajectory, suitNumbered(1), runningDrawing)),
         isA<Refuse>().having((r) => r.reason, 'reason', isA<NoRulesEntry>()),
       );
     });
@@ -813,8 +836,8 @@ void main() {
         ),
       )..noteProgramDriverServing(_suit1Driver, _runA, folder);
       expect(
-        grants.onRun(_trajectory, suitNumbered(1), runningDrawing),
-        _refusedForAnOkay,
+        _ruledNow(grants.onRun(_trajectory, suitNumbered(1), runningDrawing)),
+        _onceHartOkays,
       );
     });
 
@@ -846,12 +869,14 @@ void main() {
       )..noteProgramDriverServing(_suit1Driver, _runA, folder);
       final fetched = FetchedFileStdin(ObjectId.of(Uint8List.fromList([7])));
       expect(
-        grants.onRun(
-          _trajectory,
-          suitNumbered(1),
-          RunAction(
-            reader,
-            Args.parse(['--max-chars', '5000'], stdin: fetched)!,
+        _ruledNow(
+          grants.onRun(
+            _trajectory,
+            suitNumbered(1),
+            RunAction(
+              reader,
+              Args.parse(['--max-chars', '5000'], stdin: fetched)!,
+            ),
           ),
         ),
         isA<GrantRun>()
@@ -862,23 +887,30 @@ void main() {
       );
       // Over the row's bound, or another stdin: the row refuses.
       expect(
-        grants.onRun(
-          _trajectory,
-          suitNumbered(1),
-          RunAction(
-            reader,
-            Args.parse(['--max-chars', '20001'], stdin: fetched)!,
+        _ruledNow(
+          grants.onRun(
+            _trajectory,
+            suitNumbered(1),
+            RunAction(
+              reader,
+              Args.parse(['--max-chars', '20001'], stdin: fetched)!,
+            ),
           ),
         ),
         _refusedNoRowCovers,
       );
       expect(
-        grants.onRun(
-          _trajectory,
-          suitNumbered(1),
-          RunAction(
-            reader,
-            Args.parse(['--max-chars', '5000'], stdin: TextStdin.parse('x')!)!,
+        _ruledNow(
+          grants.onRun(
+            _trajectory,
+            suitNumbered(1),
+            RunAction(
+              reader,
+              Args.parse([
+                '--max-chars',
+                '5000',
+              ], stdin: TextStdin.parse('x')!)!,
+            ),
           ),
         ),
         _refusedNoRowCovers,
@@ -905,13 +937,15 @@ void main() {
         version: _rulesVersion(),
       )..noteProgramDriverServing(_suit1Driver, _runA, folder);
       expect(
-        listedOnly.onRun(_trajectory, suitNumbered(1), runningDrawing),
+        _ruledNow(
+          listedOnly.onRun(_trajectory, suitNumbered(1), runningDrawing),
+        ),
         _refusedNoRowCovers,
       );
       final rowOnly = _grants(makeup: _makeup(), version: drawingRules)
         ..noteProgramDriverServing(_suit1Driver, _runA, folder);
       expect(
-        rowOnly.onRun(_trajectory, suitNumbered(1), runningDrawing),
+        _ruledNow(rowOnly.onRun(_trajectory, suitNumbered(1), runningDrawing)),
         isA<Refuse>().having((r) => r.reason.why, 'why', contains('drawing')),
       );
     });
@@ -923,7 +957,7 @@ void main() {
         version: drawingRules,
       )..noteProgramDriverServing(_suit1Driver, _runA, folder);
       expect(
-        grants.onRun(_trajectory, suitNumbered(1), run(drawing)),
+        _ruledNow(grants.onRun(_trajectory, suitNumbered(1), run(drawing))),
         isA<GrantRun>()
             .having((g) => g.by, 'by', _byRow('run-teams-post-drawing'))
             .having((g) => g.programsIn, 'programsIn', folder),
@@ -937,10 +971,12 @@ void main() {
         version: drawingRules,
       )..noteProgramDriverServing(_suit1Driver, _runA, folder);
       expect(
-        grants.onRun(
-          _trajectory,
-          suitNumbered(1),
-          run(ProgramName.parse('dart')!),
+        _ruledNow(
+          grants.onRun(
+            _trajectory,
+            suitNumbered(1),
+            run(ProgramName.parse('dart')!),
+          ),
         ),
         isA<Refuse>().having((r) => r.reason.why, 'why', contains('dart')),
       );
@@ -952,7 +988,7 @@ void main() {
         version: drawingRules,
       );
       expect(
-        grants.onRun(_trajectory, suitNumbered(1), run(drawing)),
+        _ruledNow(grants.onRun(_trajectory, suitNumbered(1), run(drawing))),
         isA<Refuse>().having(
           (r) => r.reason.why,
           'why',
@@ -971,7 +1007,7 @@ void main() {
             ..noteProgramDriverServing(_suit1Driver, _runA, folder)
             ..noteProgramDriverStopped(_suit1Driver, _runA);
       expect(
-        grants.onRun(_trajectory, suitNumbered(1), runningDrawing),
+        _ruledNow(grants.onRun(_trajectory, suitNumbered(1), runningDrawing)),
         isA<Refuse>().having(
           (r) => r.reason.why,
           'why',
@@ -990,7 +1026,7 @@ void main() {
             ..noteProgramDriverServing(_suit1Driver, _runB, folder)
             ..noteProgramDriverStopped(_suit1Driver, _runA);
       expect(
-        grants.onRun(_trajectory, suitNumbered(1), runningDrawing),
+        _ruledNow(grants.onRun(_trajectory, suitNumbered(1), runningDrawing)),
         isA<GrantRun>(),
       );
     });
@@ -1008,7 +1044,7 @@ void main() {
             folder,
           );
       expect(
-        grants.onRun(_trajectory, suitNumbered(1), run(drawing)),
+        _ruledNow(grants.onRun(_trajectory, suitNumbered(1), run(drawing))),
         isA<Refuse>(),
       );
     });

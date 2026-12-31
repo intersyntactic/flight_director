@@ -162,7 +162,10 @@ final class LiveTextPermission extends FlightDirectorDecisionEntry {
             () => PostShape.fromJson(json.value('shape')),
           )) {
             final LiveTextShape shape => shape,
-            OrdinaryPostShape() || ApprovalCardShape() => throw FormatException(
+            OrdinaryPostShape() ||
+            ApprovalCardShape() ||
+            AnsweredCardShape() ||
+            NoticeShape() => throw FormatException(
               '$field.shape: not a live text shape',
             ),
           },

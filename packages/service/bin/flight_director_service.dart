@@ -25,6 +25,10 @@
 ///                               logbook must let this user write each
 ///                               one's drawing requests and read its
 ///                               answers.
+///   CARD_CHANGE_VALID_FOR_SECONDS       how long a driver has to take the
+///                               change to an answered approval card, which
+///                               the approved action waits for; 30 when
+///                               unset.
 ///   FLIGHT_DIRECTOR_PROPOSALS_ENABLED   `1` or `true` once it is confirmed that
 ///                               the logbook enforces that a trajectory's
 ///                               chain takes entries only from its own loop
@@ -106,6 +110,20 @@ Future<void> main() async {
     return;
   }
 
+  final Duration cardChangeValidFor;
+  try {
+    cardChangeValidFor = secondsNamed(
+      Platform.environment['CARD_CHANGE_VALID_FOR_SECONDS'],
+      unset: const Duration(seconds: 30),
+    );
+  } on FormatException catch (e) {
+    stderr.writeln(
+      'flight director: CARD_CHANGE_VALID_FOR_SECONDS: ${e.message}',
+    );
+    exitCode = 64;
+    return;
+  }
+
   final entryIndex = EntryIndex();
   final grants = GrantsReaches(agency: agency);
   // One SIGTERM watch for both: the service stops taking new entries, and a
@@ -166,9 +184,14 @@ Future<void> main() async {
       onFetch: grants.onFetch,
       onModelCall: grants.onModelCall,
       onPost: grants.onPost,
+      onApprovalCard: grants.onApprovalCard,
+      personWhoMayOkay: grants.personWhoMayOkay,
+      rulesInForce: () => grants.rulesInForce,
+      writeApprovalCardClosed: writer.writeApprovalCardClosed,
       writeDrawingRequest: writer.writeDrawingRequest,
       writeLiveTextPermission: writer.writeLiveTextPermission,
       drawsPostsFor: drawsPostsFor,
+      cardChangeValidFor: cardChangeValidFor,
     );
   } on StoppedBeforeTheLogbookAnswered {
     stderr.writeln(

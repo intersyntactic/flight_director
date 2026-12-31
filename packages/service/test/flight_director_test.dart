@@ -203,6 +203,10 @@ Future<FlightDirectorDecisionOnAction> _decide(
       onModelCall: (_) =>
           const Refuse(RefusedByRules('no model call in these tests')),
       onPost: rulings.onPost,
+      onApprovalCard: (_) =>
+          const Refuse(RefusedByRules('no card in these tests')),
+      onClosedCardChange: (_) =>
+          const Refuse(RefusedByRules('no card in these tests')),
     ),
     NotAProposalToDecide(:final why) => throw StateError(
       'test built an unreadable proposal: $why',

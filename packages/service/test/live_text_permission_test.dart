@@ -16,9 +16,11 @@ import 'package:is_agent_loop_entries/is_agent_loop_entries.dart';
 import 'package:is_content_id/is_content_id.dart' show ObjectId;
 import 'package:is_conversation_vocabulary/is_conversation_vocabulary.dart'
     show
+        AnsweredCardShape,
         ApprovalCardShape,
         LiveTextOutcome,
         LiveTextShape,
+        NoticeShape,
         OrdinaryPostShape,
         PostShape,
         ReplacedLiveTexts;
@@ -78,7 +80,9 @@ const _shapeJson = <String, Object?>{
 final _shape = switch (PostShape.fromJson(JsonValue.parse(_shapeJson))) {
   final LiveTextShape shape => shape,
   OrdinaryPostShape() ||
-  ApprovalCardShape() => throw StateError('not live text'),
+  ApprovalCardShape() ||
+  AnsweredCardShape() ||
+  NoticeShape() => throw StateError('not live text'),
 };
 
 /// Keeps every entry sent, as the logbook would store it, and refuses a live
@@ -200,6 +204,10 @@ Future<({List<Entry> sent, List<String> said})> _over(
     writeRefusal: writer.writeRefusal,
     writeLogbookEntry: writer.writeLogbookEntry,
     writeDrawingRequest: writer.writeDrawingRequest,
+    onApprovalCard: (_, {under}) => null,
+    personWhoMayOkay: (_, _) => null,
+    rulesInForce: () => true,
+    writeApprovalCardClosed: (_) => throw StateError('no card is posted here'),
     writeLiveTextPermission: writer.writeLiveTextPermission,
     writeOutcomeExtending: writer.writeOutcomeExtending,
     writeAllowedCallSettingsChoice: writer.writeAllowedCallSettingsChoice,
@@ -320,6 +328,11 @@ void main() {
       writeRefusal: writer.writeRefusal,
       writeLogbookEntry: writer.writeLogbookEntry,
       writeDrawingRequest: writer.writeDrawingRequest,
+      onApprovalCard: (_, {under}) => null,
+      personWhoMayOkay: (_, _) => null,
+      rulesInForce: () => true,
+      writeApprovalCardClosed: (_) =>
+          throw StateError('no card is posted here'),
       writeLiveTextPermission: writer.writeLiveTextPermission,
       writeOutcomeExtending: writer.writeOutcomeExtending,
       writeAllowedCallSettingsChoice: writer.writeAllowedCallSettingsChoice,

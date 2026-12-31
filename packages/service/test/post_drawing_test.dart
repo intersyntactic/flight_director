@@ -243,6 +243,10 @@ void main() {
         writeRefusal: entries.writeRefusal,
         writeLogbookEntry: entries.writeLogbookEntry,
         writeDrawingRequest: entries.writeDrawingRequest,
+        onApprovalCard: grants.onApprovalCard,
+        personWhoMayOkay: grants.personWhoMayOkay,
+        rulesInForce: () => grants.rulesInForce,
+        writeApprovalCardClosed: entries.writeApprovalCardClosed,
         writeLiveTextPermission: entries.writeLiveTextPermission,
         writeOutcomeExtending: entries.writeOutcomeExtending,
         writeAllowedCallSettingsChoice: entries.writeAllowedCallSettingsChoice,
@@ -402,15 +406,6 @@ void main() {
       'the answer names another request',
       (request, id) => _drawsIt(request, request.proposal),
       _deniedSaying('answered for another post'),
-    ),
-    (
-      'its connector drew an approval card',
-      (request, id) => DrawnApprovalCard(
-        trajectory: request.trajectory,
-        drawingRequest: id,
-        body: JsonObject.of({'text': _textOf(request)}),
-      ).toJson(),
-      _deniedSaying('drew an approval card'),
     ),
     (
       "the answer can't be read",

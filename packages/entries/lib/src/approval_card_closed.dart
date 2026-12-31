@@ -66,13 +66,13 @@ final class ApprovalCardClosed {
       'card': card.hex,
       'action': action.hex,
       'how': switch (how) {
-        CardApproved(:final person, :final press) => {
+        ClosedByApproval(:final person, :final press) => {
           _CardClosedCase.approved.name: _answerToJson(person, press),
         },
-        CardRefused(:final person, :final press) => {
+        ClosedByRefusal(:final person, :final press) => {
           _CardClosedCase.refused.name: _answerToJson(person, press),
         },
-        CardTimedOut() => _CardClosedCase.timedOut.name,
+        ClosedByTimeout() => _CardClosedCase.timedOut.name,
       },
     }),
   );
@@ -82,7 +82,7 @@ final class ApprovalCardClosed {
 
   static HowApprovalCardClosed _howFromJson(Object? raw, String field) {
     final (kind, value) = _soleCase(raw, field, _CardClosedCase.values);
-    if (kind == _CardClosedCase.timedOut) return const CardTimedOut();
+    if (kind == _CardClosedCase.timedOut) return const ClosedByTimeout();
     final at = '$field.${kind.name}';
     final json = _object(at, value);
     _exactly(at, json, const {'person', 'press'});
@@ -93,8 +93,8 @@ final class ApprovalCardClosed {
         ObjectId.parse(json.string('press')) ??
         (throw FormatException('$at.press: not an entry'));
     return kind == _CardClosedCase.approved
-        ? CardApproved(person, press: press)
-        : CardRefused(person, press: press);
+        ? ClosedByApproval(person, press: press)
+        : ClosedByRefusal(person, press: press);
   }
 }
 
@@ -104,24 +104,24 @@ sealed class HowApprovalCardClosed {
 }
 
 /// [person], whom the row names, pressed Approve, in the event [press].
-final class CardApproved extends HowApprovalCardClosed {
-  const CardApproved(this.person, {required this.press});
+final class ClosedByApproval extends HowApprovalCardClosed {
+  const ClosedByApproval(this.person, {required this.press});
 
   final PersonName person;
   final ObjectId press;
 }
 
 /// [person], whom the row names, pressed Refuse, in the event [press].
-final class CardRefused extends HowApprovalCardClosed {
-  const CardRefused(this.person, {required this.press});
+final class ClosedByRefusal extends HowApprovalCardClosed {
+  const ClosedByRefusal(this.person, {required this.press});
 
   final PersonName person;
   final ObjectId press;
 }
 
 /// Nobody the row names answered in the time it gives.
-final class CardTimedOut extends HowApprovalCardClosed {
-  const CardTimedOut();
+final class ClosedByTimeout extends HowApprovalCardClosed {
+  const ClosedByTimeout();
 }
 
 /// The cases [HowApprovalCardClosed] is written as.

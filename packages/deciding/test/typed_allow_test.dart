@@ -143,6 +143,8 @@ FlightDirectorDecisionOnAction decide(
   FetchRuling? fetch,
   ModelCallRuling? model,
   PostRuling? post,
+  ApprovalCardRuling? card,
+  ClosedCardChangeRuling? change,
   ModelDriver? Function(Account account)? modelDriverOf,
   Agency? deciderAgency,
 }) => proposal.decided(
@@ -183,6 +185,10 @@ FlightDirectorDecisionOnAction decide(
         CallGoesAsStartingModel(sonnet, rules: rules),
         entries: EntriesReadFromTrajectory(trajectoryId, modelEntries.entries),
       ),
+  onApprovalCard: (_) =>
+      card ?? const Refuse(RefusedByRules('no card is posted here')),
+  onClosedCardChange: (_) =>
+      change ?? const Refuse(RefusedByRules('no card is changed here')),
   onPost: (_) => post ?? grantOf(drawingOf(['done'])),
 );
 
@@ -791,8 +797,8 @@ void main() {
     }
   });
 
-  test('an approval card is refused, since none can be posted yet', () {
-    final decision = decide(
+  group('an approval card', () {
+    Decision decided(ApprovalCardRuling? card) => decide(
       proposalOf(
         PostApprovalCardAction(
           deniedProposal: fixtureEntryId('a denied proposal'),
@@ -800,11 +806,93 @@ void main() {
         ),
         at: teamsAddress,
       ),
+      card: card,
     ).decision;
-    expect(switch (decision) {
-      Deny(reason: RefusedByRules(:final why)) => why,
-      _ => null,
-    }, 'no approval card can be posted yet');
+
+    test("goes to its trajectory's own conversation, by its row", () {
+      expect(
+        decided(GrantApprovalCard(approvalCardOn(trajectoryId), by: byRow)),
+        isA<AllowedPost>()
+            .having((p) => p.driver, 'driver', WebDriver.web)
+            .having((p) => p.by, 'by', byRow),
+      );
+    });
+
+    test('is refused when the ruling refuses it', () {
+      expect(
+        decided(null),
+        isA<Deny>().having((d) => d.why, 'why', 'no card is posted here'),
+      );
+    });
+
+    test('for another trajectory or conversation is denied', () {
+      for (final card in [
+        approvalCardOn(idOf('another root')),
+        approvalCardOn(trajectoryId, conversation: 'another'),
+      ]) {
+        expect(
+          decided(GrantApprovalCard(card, by: byRow)),
+          isA<Deny>().having(
+            (d) => d.reason,
+            'reason',
+            isA<DrawingDoesNotFitShape>(),
+          ),
+        );
+      }
+    });
+  });
+
+  group("a closed card's change", () {
+    final soon = until.subtract(const Duration(minutes: 4));
+    Decision decided(ApprovalCardGrant card) => decide(
+      proposalOf(
+        ChangeClosedApprovalCardAction(cardProposal: fixtureEntryId('a card')),
+        at: teamsAddress,
+      ),
+      change: GrantClosedCardChange(
+        answeredCardOf(card),
+        by: byRow,
+        validUntil: soon,
+      ),
+    ).decision;
+
+    test('goes by the row, until its own limit', () {
+      expect(
+        decided(approvalCardOn(trajectoryId)),
+        isA<AllowedPost>()
+            .having((p) => p.driver, 'driver', WebDriver.web)
+            .having((p) => p.by, 'by', byRow)
+            .having((p) => p.validUntil, 'validUntil', soon),
+      );
+    });
+
+    test('for another trajectory or conversation is denied', () {
+      for (final card in [
+        approvalCardOn(idOf('another root')),
+        approvalCardOn(trajectoryId, conversation: 'another'),
+      ]) {
+        expect(
+          decided(card),
+          isA<Deny>().having(
+            (d) => d.reason,
+            'reason',
+            isA<DrawingDoesNotFitShape>(),
+          ),
+        );
+      }
+    });
+
+    test('is allowed by a row and never by a person', () {
+      expect(
+        AllowedPost.of(
+          answeredCardOf(approvalCardOn(trajectoryId)),
+          by: byPerson,
+          validUntil: until,
+          reliedOn: const [],
+        ),
+        isNull,
+      );
+    });
   });
 
   test('a post never blocks and is never blocked', () {
@@ -1690,7 +1778,7 @@ void main() {
       'decided.decision.model.granted: not a case',
       'decided.decision.action: `action.action` is not one of `read`, '
           '`read-bytes`, `write`, `run`, `make-web-requests`, `fetch`, '
-          '`post-to-trajectory-conversation`, `post-approval-card`, `model`',
+          '`post-to-trajectory-conversation`, `post-approval-card`, `change-closed-approval-card`, `model`',
     ]);
     for (final why in refusals) {
       expect(why, isNot(contains('SENTINEL')));

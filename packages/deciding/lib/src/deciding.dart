@@ -149,7 +149,8 @@ final class ProposalToDecide implements ReadToDecide {
   /// compares with what the agent wrote. Contents for places the shape
   /// doesn't have are denied with [DrawingDoesNotFitShape], and a trajectory
   /// with no endpoint is refused.
-  /// An approval card is always refused: none can be posted yet.
+  /// An approval card, and the change to a closed one, goes only to the
+  /// trajectory's own conversation.
   ///
   /// [agency] is the flight director's own: a file or program allow goes to
   /// the driver user of the record's suit, and root's driver users are
@@ -168,6 +169,12 @@ final class ProposalToDecide implements ReadToDecide {
     required FetchRuling Function(FetchAction action) onFetch,
     required ModelCallRuling Function(AskTheModelAction action) onModelCall,
     required PostRuling Function(PostAction action) onPost,
+    required ApprovalCardRuling Function(PostApprovalCardAction action)
+    onApprovalCard,
+    required ClosedCardChangeRuling Function(
+      ChangeClosedApprovalCardAction action,
+    )
+    onClosedCardChange,
   }) {
     final action = this.action;
     Deny deny(DenialReason reason, List<EntryId> reliedOn) =>
@@ -429,10 +436,53 @@ final class ProposalToDecide implements ReadToDecide {
             },
         },
       },
-      PostApprovalCardAction() => deny(
-        const RefusedByRules('no approval card can be posted yet'),
-        const [],
-      ),
+      final ChangeClosedApprovalCardAction action => switch (onClosedCardChange(
+        action,
+      )) {
+        Refuse(:final reason, :final reliedOn) => deny(reason, reliedOn),
+        GrantClosedCardChange(:final granted, :final reliedOn)
+            when granted.trajectory != trajectory.id ||
+                granted.to != trajectory.at?.postEndpoint =>
+          deny(const DrawingDoesNotFitShape(), reliedOn),
+        GrantClosedCardChange(
+          :final granted,
+          :final by,
+          :final validUntil,
+          :final reliedOn,
+        ) =>
+          AllowedPost.of(
+                granted,
+                by: by,
+                validUntil: validUntil,
+                reliedOn: reliedOn,
+              ) ??
+              deny(
+                const RefusedByRules(
+                  'no driver changes a card the way its shape says',
+                ),
+                reliedOn,
+              ),
+      },
+      final PostApprovalCardAction action => switch (onApprovalCard(action)) {
+        Refuse(:final reason, :final reliedOn) => deny(reason, reliedOn),
+        GrantApprovalCard(:final granted, :final reliedOn)
+            when granted.trajectory != trajectory.id ||
+                granted.to != trajectory.at?.postEndpoint =>
+          deny(const DrawingDoesNotFitShape(), reliedOn),
+        GrantApprovalCard(:final granted, :final by, :final reliedOn) =>
+          AllowedPost.of(
+                granted,
+                by: by,
+                validUntil: validUntil,
+                reliedOn: reliedOn,
+              ) ??
+              deny(
+                const RefusedByRules(
+                  'no driver sends a card the way its shape says',
+                ),
+                reliedOn,
+              ),
+      },
     };
     return FlightDirectorDecisionOnAction.answering(
       _stored,
@@ -588,7 +638,7 @@ sealed class PostRuling {
   List<EntryId> get reliedOn;
 }
 
-/// A post allowed by the row [by], to go in [shape] as [account], the ones
+/// A post allowed by [by], a row or the person it needed, to go in [shape] as [account], the ones
 /// that row gives a post to the trajectory's endpoint, with the contents
 /// [drawn] holds: the connector's answer to the flight director's request
 /// for this proposal's drawing. Deciding writes each message from [shape]
@@ -605,7 +655,55 @@ final class GrantPost implements PostRuling {
   final OrdinaryPostShape shape;
   final Account account;
   final DrawnPost drawn;
+  final AllowedByRowOrPerson by;
+
+  @override
+  final List<EntryId> reliedOn;
+}
+
+/// An approval card's ruling: [GrantApprovalCard] or [Refuse].
+sealed class ApprovalCardRuling {
+  List<EntryId> get reliedOn;
+}
+
+/// The card [granted], which the flight director filled in itself, allowed
+/// by the row [by]. Deciding checks that it goes to the trajectory's own
+/// conversation.
+final class GrantApprovalCard implements ApprovalCardRuling {
+  const GrantApprovalCard(
+    this.granted, {
+    required this.by,
+    this.reliedOn = const [],
+  });
+
+  final ApprovalCardGrant granted;
   final AllowedByRow by;
+
+  @override
+  final List<EntryId> reliedOn;
+}
+
+/// A closed approval card's change's ruling: [GrantClosedCardChange] or
+/// [Refuse].
+sealed class ClosedCardChangeRuling {
+  List<EntryId> get reliedOn;
+}
+
+/// The change [granted] to a card this trajectory posted, allowed by the row
+/// [by] that let the card out. A driver may take it until [validUntil], its
+/// own limit, since the approved action waits for it. Deciding checks that
+/// it goes to the trajectory's own conversation.
+final class GrantClosedCardChange implements ClosedCardChangeRuling {
+  const GrantClosedCardChange(
+    this.granted, {
+    required this.by,
+    required this.validUntil,
+    this.reliedOn = const [],
+  });
+
+  final AnsweredCardGrant granted;
+  final AllowedByRow by;
+  final DateTime validUntil;
 
   @override
   final List<EntryId> reliedOn;
@@ -621,7 +719,9 @@ final class Refuse
         WebRequestsRuling,
         FetchRuling,
         ModelCallRuling,
-        PostRuling {
+        PostRuling,
+        ApprovalCardRuling,
+        ClosedCardChangeRuling {
   const Refuse(this.reason, {this.reliedOn = const []});
 
   final DenialReason reason;

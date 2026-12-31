@@ -24,10 +24,14 @@
   writes a `LiveTextPermission` to the driver the row's shape names
   (`writeLiveTextPermission`). It never sees the text. When the logbook keeps
   no permission, the call goes on and its reply arrives whole.
-- An action whose rules row needs a person's okay is denied, since the
-  service doesn't ask for one yet.
+- An action whose rules row needs a person's okay goes once they approve it on
+  a card, which the service writes, closes and, when the loop proposes it,
+  replaces with one that says how it ended. `runFlightDirectorService` takes
+  `onApprovalCard`, `personWhoMayOkay` and `writeApprovalCardClosed`; `onRun`,
+  `onWebRequests` and `onFetch` answer a `Ruled`. New setting:
+  `CARD_CHANGE_VALID_FOR_SECONDS`, 30 when unset.
 - On the r5 vocabularies, among them rules table format v6. A person's
-  verdict on an approval card is read and answers nothing yet.
+  verdict on an approval card answers it.
 
 ## 0.16.1
 

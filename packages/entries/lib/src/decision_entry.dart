@@ -441,6 +441,8 @@ final class FlightDirectorDecisionOnAction extends FlightDirectorDecisionEntry {
       'allow ${switch (granted) {
         OrdinaryPostGrant() => 'post',
         ApprovalCardGrant() => 'approval card',
+        NoticeGrant() => 'notice of a refusal',
+        AnsweredCardGrant() => 'change to an answered card',
       }} as ${granted.asAccount.name} through $driver',
     Deny(:final action, :final why) => 'deny ${_actionName(action)}: $why',
   };
@@ -481,6 +483,8 @@ String _actionName(Action<Object> action) => switch (action) {
   PostAction() => 'post',
   PostApprovalCardAction(:final deniedProposal) =>
     'approval card for ${deniedProposal.hex}',
+  ChangeClosedApprovalCardAction(:final cardProposal) =>
+    'change to the closed card ${cardProposal.hex}',
 };
 
 /// [decision] as its entry's JSON line holds it, beside the head that says

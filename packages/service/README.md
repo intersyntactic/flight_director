@@ -66,8 +66,16 @@ before both is held until they do, or refused once the trajectory closes.
   call's driver says it can. The service then writes a live text permission on
   the call's allow. The logbook passes the text between the two drivers; the
   service never reads it, and passes over the permission's take and outcome.
-- An action whose rules row needs a person's okay is denied: the service
-  doesn't ask a person yet.
+- An action whose rules row **needs a person's okay** is denied as waiting on
+  them, and the outcome says an approval would fix it. The loop may then
+  propose an approval card, which the service writes itself from the action,
+  with a secret for each button. A press closes the card, in an
+  `approval-card-closed` entry, when the card is open and in time, the secret
+  is the pressed button's own and the rules let that person answer. The
+  approval lets the action through once, and only as its card showed it.
+- A **closed card** is replaced, when the loop proposes it, by one with no
+  buttons that says how it ended. A driver has 30 seconds to take that change,
+  or `CARD_CHANGE_VALID_FOR_SECONDS`.
 - A **call-settings choice** is judged against the newest rules version,
   for the trajectory its event was admitted onto (named by the event's
   own entry).

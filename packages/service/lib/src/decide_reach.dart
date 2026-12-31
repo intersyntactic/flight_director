@@ -8,7 +8,7 @@ import 'package:is_action_vocabulary/is_action_vocabulary.dart'
         WriteAction;
 import 'package:is_content_id/is_content_id.dart' show ObjectId;
 import 'package:is_conversation_vocabulary/is_conversation_vocabulary.dart'
-    show OrdinaryPostShape;
+    show AnsweredCardShape, ApprovalCardShape, OrdinaryPostShape;
 import 'package:is_driver_unit_take_loop/is_driver_unit_take_loop.dart'
     show UnitRun;
 import 'package:is_flight_director_deciding/is_flight_director_deciding.dart';
@@ -16,7 +16,7 @@ import 'package:is_flight_director_entries/is_flight_director_entries.dart';
 import 'package:is_flight_rules/is_flight_rules.dart';
 import 'package:is_media_type/is_media_type.dart' show MediaType;
 import 'package:is_node_vocabulary/is_node_vocabulary.dart'
-    show EntryId, TrajectoryId;
+    show ActorId, EntryId, PersonName, RuleName, TrajectoryId;
 import 'package:is_program_request_vocabulary/is_program_request_vocabulary.dart'
     show ProgramsFolder;
 import 'package:is_relative_path_vocabulary/is_relative_path_vocabulary.dart'
@@ -68,6 +68,9 @@ final class GrantsReaches {
   final _builtFilesOf = <TrajectoryId, Map<(ObjectId, MediaType), EntryId>>{};
   RulesVersion? _rulesVersion;
 
+  /// Every version read, by its entry.
+  final _everyVersion = <EntryId, RulesVersion>{};
+
   /// [trajectory]'s own makeup, the entry that admitted it, and where its
   /// conversation is, read from the admitted entry that started it.
   void noteTrajectoryStart(
@@ -83,7 +86,12 @@ final class GrantsReaches {
 
   void noteRulesVersion(RulesVersion? version) {
     _rulesVersion = version;
+    if (version != null) _everyVersion[version.entry] = version;
   }
+
+  /// Whether there are rules to go by: none before the first version, nor
+  /// while the newest can't be read.
+  bool get rulesInForce => _rulesVersion != null;
 
   void noteAllowedCallSettingsChoice(
     TrajectoryId trajectory,
@@ -134,46 +142,52 @@ final class GrantsReaches {
   /// A run of a program both [trajectory]'s makeup and a rules row allow,
   /// with those args, from the folder [suit]'s program driver serves. The
   /// row says where its stdout goes and how long it may take.
-  RunRuling onRun(TrajectoryId trajectory, Suit suit, RunAction action) {
+  Ruled<RunRuling> onRun(TrajectoryId trajectory, Suit suit, RunAction action) {
     final makeup = _makeupOf[trajectory]!;
     if (!makeup.allowsProgram(action.program)) {
-      return Refuse(RefusedByRules('not granted: runs ${action.program}'));
+      return RuledNow(
+        Refuse(RefusedByRules('not granted: runs ${action.program}')),
+      );
     }
     final rulesVersion = _rulesVersion;
-    if (rulesVersion == null) return const Refuse(NoRulesEntry());
-    final RunGrant grant;
-    switch (rulesVersion.runGrantFor(
+    if (rulesVersion == null) return const RuledNow(Refuse(NoRulesEntry()));
+    final found = rulesVersion.runGrantFor(
       action.program,
       action.args,
       at: _atOf[trajectory],
-    )) {
-      case null:
-        return Refuse(NoRowCovers(rules: rulesVersion.entry));
-      case GrantedOnceOkayed():
-        return _needsAnOkay;
-      case GrantedNow(grant: final now):
-        grant = now;
+    );
+    if (found == null) {
+      return RuledNow(Refuse(NoRowCovers(rules: rulesVersion.entry)));
     }
     final folder = _programsServedFor[suit]?.folder;
-    if (folder == null) {
-      return const Refuse(
-        RefusedByRules('no program driver serves this suit yet'),
-      );
-    }
-    return GrantRun(
-      by: AllowedByRow(grant.row, rules: rulesVersion.entry),
-      programsIn: folder,
-      stdout: grant.stdout,
-      timeLimit: grant.timeLimit,
-      reliedOn: [rulesVersion.entry],
+    // Whose okay the run needs is the row's to say, whether or not a driver
+    // serves the suit just now: a press may arrive while one restarts.
+    return _ruledAs(
+      found,
+      rulesVersion,
+      row: (grant) => grant.row,
+      ruling: (grant, by) => folder == null
+          ? const Refuse(
+              RefusedByRules('no program driver serves this suit yet'),
+            )
+          : GrantRun(
+              by: switch (by) {
+                final AllowedByRow row => row,
+                final AllowedByPerson person => person,
+              },
+              programsIn: folder,
+              stdout: grant.stdout,
+              timeLimit: grant.timeLimit,
+              reliedOn: [rulesVersion.entry],
+            ),
     );
   }
 
-  WebRequestsRuling onWebRequests(
+  Ruled<WebRequestsRuling> onWebRequests(
     TrajectoryId trajectory,
     MakeWebRequestsAction action,
   ) => switch (_rulesVersion) {
-    null => const Refuse(NoRulesEntry()),
+    null => const RuledNow(Refuse(NoRulesEntry())),
     final rulesVersion => _grantEachWebRequest(
       rulesVersion,
       action.requests.requests,
@@ -182,9 +196,9 @@ final class GrantsReaches {
     ),
   };
 
-  FetchRuling onFetch(TrajectoryId trajectory, FetchAction action) =>
+  Ruled<FetchRuling> onFetch(TrajectoryId trajectory, FetchAction action) =>
       switch (_rulesVersion) {
-        null => const Refuse(NoRulesEntry()),
+        null => const RuledNow(Refuse(NoRulesEntry())),
         final rulesVersion => _grantFetch(
           rulesVersion,
           action.fetch.asRequest,
@@ -219,22 +233,54 @@ final class GrantsReaches {
     if (rulesVersion == null) return const PostMayNotGo(Refuse(NoRulesEntry()));
     return switch (rulesVersion.postGrantFor(at: _atOf[trajectory])) {
       null => PostMayNotGo(Refuse(NoRowCovers(rules: rulesVersion.entry))),
-      GrantedOnceOkayed() => const PostMayNotGo(_needsAnOkay),
       GrantedNow(:final grant) => PostMayGo(grant),
+      GrantedOnceOkayed(:final grant, :final needs, :final people) => PostMayGo(
+        grant,
+        onceOkayed: OkayNeeded._([needs], people),
+      ),
     };
   }
+
+  /// The row that lets an approval card into [trajectory]'s conversation,
+  /// with the shape and account it names; null when none does, so nobody can
+  /// be asked there.
+  ///
+  /// By the rules in force, or by the version [under] when it is given.
+  CardGrants? onApprovalCard(TrajectoryId trajectory, {EntryId? under}) =>
+      (under == null ? _rulesVersion : _everyVersion[under])
+          ?.approvalCardGrantFor(at: _atOf[trajectory]);
+
+  /// The person [from] belongs to, when their okay meets everything [needed]
+  /// asks for under the rules in force; null when it doesn't.
+  PersonName? personWhoMayOkay(ActorId from, OkayNeeded needed) {
+    final rules = _rulesVersion?.rules;
+    if (rules == null) return null;
+    final met = {
+      for (final needs in needed.needs) rules.personWhoMayOkay(from, needs),
+    };
+    return met.length == 1 ? met.single : null;
+  }
 }
+
+/// The row that lets an approval card into a conversation, and the shape that
+/// replaces the card once it is closed.
+typedef CardGrants = ({
+  PostGrant<ApprovalCardShape> card,
+  AnsweredCardShape answered,
+});
 
 /// What the rules say of a post before anything is drawn.
 sealed class PostLookup {
   const PostLookup();
 }
 
-/// The post may go as [grant] says, once its connector has drawn it.
+/// The post may go as [grant] says, once its connector has drawn it and,
+/// unless [onceOkayed] is null, a person has okayed it.
 final class PostMayGo extends PostLookup {
-  const PostMayGo(this.grant);
+  const PostMayGo(this.grant, {this.onceOkayed});
 
   final PostGrant<OrdinaryPostShape> grant;
+  final OkayNeeded? onceOkayed;
 }
 
 /// The post may not go, for [refusal].
@@ -244,12 +290,80 @@ final class PostMayNotGo extends PostLookup {
   final Refuse refusal;
 }
 
-/// The refusal of an action whose row needs a person's okay. It isn't
-/// [WaitsOnPerson], which tells the loop to propose again once it has one,
-/// since nothing can ask a person for it yet.
-const _needsAnOkay = Refuse(
-  RefusedByRules("it needs a person's okay, which can't be asked for yet"),
-);
+/// Whose okay an action needs, under one row or several, and how long they
+/// have to give it.
+final class OkayNeeded {
+  const OkayNeeded._(this.needs, this.people);
+
+  /// [several] as one, which one person must meet whole; null when no one
+  /// person could.
+  static OkayNeeded? _all(List<OkayNeeded> several) {
+    final people = several
+        .map((n) => n.people)
+        .reduce((a, b) => a.intersection(b));
+    return people.isEmpty
+        ? null
+        : OkayNeeded._([for (final n in several) ...n.needs], people);
+  }
+
+  /// What each row the action goes under needs, never empty.
+  final List<NeedsOkayFrom> needs;
+
+  /// Everyone whose okay meets all of [needs], never empty.
+  final Set<PersonName> people;
+
+  /// The shortest time any of [needs] gives.
+  Duration get answerWithin =>
+      needs.map((n) => n.answerWithin.duration).reduce((a, b) => a < b ? a : b);
+}
+
+/// What the rules say of an action: a ruling that stands now, or one that
+/// stands once a person has okayed the action.
+sealed class Ruled<R> {
+  const Ruled();
+}
+
+/// [ruling] stands now.
+final class RuledNow<R> extends Ruled<R> {
+  const RuledNow(this.ruling);
+
+  final R ruling;
+}
+
+/// The action needs the okay [needed]. [onceOkayed] is the ruling when
+/// `person` has given it, in the flight director's entry `approval`.
+final class RuledOnceOkayed<R> extends Ruled<R> {
+  const RuledOnceOkayed(this.needed, this.onceOkayed);
+
+  final OkayNeeded needed;
+  final R Function(PersonName person, EntryId approval) onceOkayed;
+}
+
+/// [found] as a ruling: by its row when it may go now, and by whoever okays
+/// it when it may go once okayed.
+Ruled<R> _ruledAs<G, R>(
+  GrantUnderRules<G> found,
+  RulesVersion rulesVersion, {
+  required RuleName Function(G grant) row,
+  required R Function(G grant, AllowedByRowOrPerson by) ruling,
+}) => switch (found) {
+  GrantedNow(:final grant) => RuledNow(
+    ruling(grant, AllowedByRow(row(grant), rules: rulesVersion.entry)),
+  ),
+  GrantedOnceOkayed(:final grant, :final needs, :final people) =>
+    RuledOnceOkayed(
+      OkayNeeded._([needs], people),
+      (person, approval) => ruling(
+        grant,
+        AllowedByPerson(
+          person,
+          approval: approval,
+          rule: row(grant),
+          rules: rulesVersion.entry,
+        ),
+      ),
+    ),
+};
 
 /// What [request] goes as: the account it names, or nobody. A proposal
 /// can't name a pool's leased bot.
@@ -258,7 +372,7 @@ GoesAs _goesAs(ProposedRequest request) => switch (request.account) {
   null => const GoesAsNobody(),
 };
 
-WebRequestsRuling _grantEachWebRequest(
+Ruled<WebRequestsRuling> _grantEachWebRequest(
   RulesVersion rulesVersion,
   List<ProposedRequest> requests, {
   required TrajectoryAddress? at,
@@ -272,81 +386,120 @@ WebRequestsRuling _grantEachWebRequest(
           RedirectRule rule,
           ResponseBodyRule keeps,
           SendsBuiltFile? sends,
-          AllowedByRowOrPerson by,
+          RuleName row,
+          bool onceOkayed,
         })
       >.identity();
+  final needed = <OkayNeeded>[];
+  RuledNow<WebRequestsRuling> refused(DenialReason why) =>
+      RuledNow(Refuse(why));
+  final noRowCovers = refused(NoRowCovers(rules: rulesVersion.entry));
   for (final request in requests) {
     // ChangingRequests holds no GET, so every request here has a changing
     // method; one without is refused rather than looked up method-blind.
     final method = request.method.changing;
-    if (method == null) {
-      return Refuse(NoRowCovers(rules: rulesVersion.entry));
-    }
+    if (method == null) return noRowCovers;
     // A built file is looked up only among the rows that create from one,
     // which answer no other request.
     if (request.body case final BuiltFile file) {
-      final CreateFromBuiltFileGrant grant;
-      switch (rulesVersion.createFromBuiltFileGrantFor(
+      final found = rulesVersion.createFromBuiltFileGrantFor(
         request.origin,
         request.path,
         method: method,
         at: at,
-      )) {
-        case null:
-          return Refuse(NoRowCovers(rules: rulesVersion.entry));
-        case GrantedOnceOkayed():
-          return _needsAnOkay;
-        case GrantedNow(grant: final now):
-          grant = now;
-      }
-      if (request.account != grant.account) {
-        return Refuse(NoRowCovers(rules: rulesVersion.entry));
-      }
+      );
+      if (found == null) return noRowCovers;
+      final (grant, needs) = _grantAndNeeds(found);
+      if (request.account != grant.account) return noRowCovers;
       final outcome = _builtOutcomeOf(file, builtFiles);
       if (outcome == null) {
-        return const Refuse(
-          RefusedByRules(
+        return refused(
+          const RefusedByRules(
             'sends only a file this trajectory built, under the content '
             'type its run was allowed to build it as',
           ),
         );
       }
       builtBy.add(outcome);
+      if (needs != null) needed.add(needs);
       ruledFor[request] = (
         rule: const FollowsNoRedirect(),
         keeps: grant.keeps,
         sends: grant.sendsBuiltFile,
-        by: AllowedByRow(grant.row, rules: rulesVersion.entry),
+        row: grant.row,
+        onceOkayed: needs != null,
       );
       continue;
     }
-    final WebRequestGrant grant;
-    switch (rulesVersion.webRequestsGrantForMethod(
+    final found = rulesVersion.webRequestsGrantForMethod(
       request.origin,
       request.path,
       _goesAs(request),
       method: method,
       at: at,
-    )) {
-      case null:
-        return Refuse(NoRowCovers(rules: rulesVersion.entry));
-      case GrantedOnceOkayed():
-        return _needsAnOkay;
-      case GrantedNow(grant: final now):
-        grant = now;
-    }
+    );
+    if (found == null) return noRowCovers;
+    final (grant, needs) = _grantAndNeeds(found);
+    if (needs != null) needed.add(needs);
     ruledFor[request] = (
       rule: grant.redirects,
       keeps: grant.keeps,
       sends: null,
-      by: AllowedByRow(grant.row, rules: rulesVersion.entry),
+      row: grant.row,
+      onceOkayed: needs != null,
     );
   }
-  return GrantWebRequests(
-    ruleFor: (request) => ruledFor[request]!,
+  // Each request goes by its own row; one whose row needs an okay goes by
+  // the person who gave it, whom [okayed] names.
+  WebRequestsRuling granted(
+    AllowedByRowOrPerson Function(RuleName row) okayed,
+  ) => GrantWebRequests(
+    ruleFor: (request) {
+      final (:rule, :keeps, :sends, :row, :onceOkayed) = ruledFor[request]!;
+      return (
+        rule: rule,
+        keeps: keeps,
+        sends: sends,
+        by: onceOkayed
+            ? okayed(row)
+            : AllowedByRow(row, rules: rulesVersion.entry),
+      );
+    },
     reliedOn: [rulesVersion.entry, ...builtBy],
   );
+  if (needed.isEmpty) {
+    return RuledNow(
+      granted((row) => AllowedByRow(row, rules: rulesVersion.entry)),
+    );
+  }
+  final all = OkayNeeded._all(needed);
+  if (all == null) {
+    return refused(
+      const RefusedByRules('no one person may okay everything it does'),
+    );
+  }
+  return RuledOnceOkayed(
+    all,
+    (person, approval) => granted(
+      (row) => AllowedByPerson(
+        person,
+        approval: approval,
+        rule: row,
+        rules: rulesVersion.entry,
+      ),
+    ),
+  );
 }
+
+/// The grant [found] holds, and the okay it needs first; null when it may
+/// go now.
+(G, OkayNeeded?) _grantAndNeeds<G>(GrantUnderRules<G> found) => switch (found) {
+  GrantedNow(:final grant) => (grant, null),
+  GrantedOnceOkayed(:final grant, :final needs, :final people) => (
+    grant,
+    OkayNeeded._([needs], people),
+  ),
+};
 
 /// The outcome that recorded [file] as built by this trajectory under the
 /// exact content type it is sent as; null when none did. The type is
@@ -362,63 +515,48 @@ EntryId? _builtOutcomeOf(
 
 /// The lookups are given [fetch]'s own resolved path, the one the grant
 /// binds and the driver sends, so what is checked is what goes out.
-FetchRuling _grantFetch(
+Ruled<FetchRuling> _grantFetch(
   RulesVersion rulesVersion,
   ProposedRequest fetch, {
   required TrajectoryAddress? at,
-}) => fetch.keepTo == null
-    ? _grantPlainFetch(rulesVersion, fetch, at: at)
-    : switch (rulesVersion.savingToFileGrantFor(
-        fetch.origin,
-        fetch.path,
-        _goesAs(fetch),
-        at: at,
-      )) {
-        null => Refuse(NoRowCovers(rules: rulesVersion.entry)),
-        GrantedOnceOkayed() => _needsAnOkay,
-        GrantedNow(
-          grant: (
-            :final row,
-            version: _,
-            :final redirects,
-            redirectRows: _,
-            :final saves,
-          ),
-        ) =>
-          GrantFetchSavingToFile(
-            rule: redirects,
-            saves: saves,
-            by: AllowedByRow(row, rules: rulesVersion.entry),
-          ),
-      };
-
-FetchRuling _grantPlainFetch(
-  RulesVersion rulesVersion,
-  ProposedRequest fetch, {
-  required TrajectoryAddress? at,
-}) => switch (rulesVersion.fetchGrantFor(
-  fetch.origin,
-  fetch.path,
-  _goesAs(fetch),
-  at: at,
-)) {
-  null => Refuse(NoRowCovers(rules: rulesVersion.entry)),
-  GrantedOnceOkayed() => _needsAnOkay,
-  GrantedNow(
-    grant: (
-      :final row,
-      version: _,
-      :final redirects,
-      redirectRows: _,
-      :final keeps,
-    ),
-  ) =>
-    GrantFetch(
-      rule: redirects,
-      keeps: keeps,
-      by: AllowedByRow(row, rules: rulesVersion.entry),
-    ),
-};
+}) {
+  final RuledNow<FetchRuling> noRowCovers = RuledNow(
+    Refuse(NoRowCovers(rules: rulesVersion.entry)),
+  );
+  if (fetch.keepTo != null) {
+    final found = rulesVersion.savingToFileGrantFor(
+      fetch.origin,
+      fetch.path,
+      _goesAs(fetch),
+      at: at,
+    );
+    if (found == null) return noRowCovers;
+    return _ruledAs(
+      found,
+      rulesVersion,
+      row: (grant) => grant.row,
+      ruling: (grant, by) => GrantFetchSavingToFile(
+        rule: grant.redirects,
+        saves: grant.saves,
+        by: by,
+      ),
+    );
+  }
+  final found = rulesVersion.fetchGrantFor(
+    fetch.origin,
+    fetch.path,
+    _goesAs(fetch),
+    at: at,
+  );
+  if (found == null) return noRowCovers;
+  return _ruledAs(
+    found,
+    rulesVersion,
+    row: (grant) => grant.row,
+    ruling: (grant, by) =>
+        GrantFetch(rule: grant.redirects, keeps: grant.keeps, by: by),
+  );
+}
 
 /// Where a model call's text may be shown while it runs, by the row that
 /// lets the trajectory at [at] stream; null when none does.
