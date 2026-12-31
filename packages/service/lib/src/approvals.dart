@@ -425,6 +425,7 @@ String _whyNoCard(CardNotWritten why) => switch (why) {
     "the approval card's layout does not fit this conversation",
   CardTooLong(:final what) => switch (what) {
     WhyIsTooLong() => 'your reason is too long for an approval card',
+    ResultIsTooLong() => 'an answer would not fit on its approval card',
     FieldIsTooLong(:final label) =>
       'its "$label" is too long for an approval card; make it shorter',
     TooManyBlocks() || WholeCardIsTooLong() =>

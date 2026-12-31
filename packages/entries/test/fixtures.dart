@@ -226,6 +226,7 @@ OrdinaryPostShape postShapeFor(String driver, {bool toConversation = false}) =>
       final OrdinaryPostShape shape => shape,
       ApprovalCardShape() ||
       LiveTextShape() ||
+      AnsweredCardShape() ||
       NoticeShape() => throw StateError('not a post'),
     };
 
@@ -246,6 +247,7 @@ LiveTextShape liveTextShapeFor(String driver) => switch (PostShape.fromJson(
   final LiveTextShape shape => shape,
   OrdinaryPostShape() ||
   ApprovalCardShape() ||
+  AnsweredCardShape() ||
   NoticeShape() => throw StateError('not live text'),
 };
 
@@ -318,6 +320,7 @@ final approvalCardShape = switch (PostShape.fromJson(
   final ApprovalCardShape shape => shape,
   OrdinaryPostShape() ||
   LiveTextShape() ||
+  AnsweredCardShape() ||
   NoticeShape() => throw StateError('not a card'),
 };
 

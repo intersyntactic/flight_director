@@ -53,8 +53,12 @@ final class DrawingRequest {
               (throw FormatException('$field.trajectory: not a trajectory')),
           shape: switch (PostShape.fromJson(json.value('shape'))) {
             final OrdinaryPostShape shape => shape,
-            ApprovalCardShape() || LiveTextShape() || NoticeShape() =>
-              throw FormatException('$field.shape: not a post\'s shape'),
+            ApprovalCardShape() ||
+            AnsweredCardShape() ||
+            LiveTextShape() ||
+            NoticeShape() => throw FormatException(
+              '$field.shape: not a post\'s shape',
+            ),
           },
           to: decodePostEndpoint(json.value('to')),
           content: decodePostContent(json.value('content')),

@@ -431,6 +431,10 @@ final class ProposalToDecide implements ReadToDecide {
             },
         },
       },
+      ChangeClosedApprovalCardAction() => deny(
+        const RefusedByRules('no closed approval card can be changed yet'),
+        const [],
+      ),
       final PostApprovalCardAction action => switch (onApprovalCard(action)) {
         Refuse(:final reason, :final reliedOn) => deny(reason, reliedOn),
         GrantApprovalCard(:final granted, :final reliedOn)

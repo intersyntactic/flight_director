@@ -16,6 +16,7 @@ import 'package:is_agent_loop_entries/is_agent_loop_entries.dart';
 import 'package:is_content_id/is_content_id.dart' show ObjectId;
 import 'package:is_conversation_vocabulary/is_conversation_vocabulary.dart'
     show
+        AnsweredCardShape,
         ApprovalCardShape,
         LiveTextOutcome,
         LiveTextShape,
@@ -80,6 +81,7 @@ final _shape = switch (PostShape.fromJson(JsonValue.parse(_shapeJson))) {
   final LiveTextShape shape => shape,
   OrdinaryPostShape() ||
   ApprovalCardShape() ||
+  AnsweredCardShape() ||
   NoticeShape() => throw StateError('not live text'),
 };
 

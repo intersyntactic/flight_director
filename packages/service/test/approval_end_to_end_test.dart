@@ -5,6 +5,7 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:checked_json/checked_json.dart' show JsonValue;
@@ -12,7 +13,8 @@ import 'package:is_account_vocabulary/is_account_vocabulary.dart' show Account;
 import 'package:is_action_vocabulary/is_action_vocabulary.dart';
 import 'package:is_agent_loop_entries/is_agent_loop_entries.dart';
 import 'package:is_content_id/is_content_id.dart' show ObjectId;
-import 'package:is_conversation_vocabulary/is_conversation_vocabulary.dart';
+import 'package:is_conversation_vocabulary/is_conversation_vocabulary.dart'
+    hide CardApproved, CardRefused, CardTimedOut;
 import 'package:is_docking_station_entries/is_docking_station_entries.dart'
     show
         OperatorName,
@@ -67,46 +69,55 @@ final _first = ProposedForAnIntent.at(0, 0, 0);
 PlaceInTrajectory _again(int n, {FirstProposalOfAnAction? first}) =>
     ProposedAgainAfterVerdict.at(first ?? _first, n);
 
-const _throughXflow = <String, Object?>{
+/// How the web driver sends to Teams, [then] naming what follows the
+/// conversation's activities in the address.
+Map<String, Object?> _throughTheWeb({List<Object?> then = const []}) => {
   'platform': 'teams',
-  'driver': 'xflow-driver',
-  'toConversation': {'pinned': 'conversation'},
+  'driver': 'web-driver',
+  'webRequests': {
+    'address': {
+      'base': {'literal': 'https://smba.trafficmanager.net/v3/'},
+      'segments': [
+        {'literal': 'conversations'},
+        {'pinned': 'conversation'},
+        {'literal': 'activities'},
+        ...then,
+      ],
+    },
+    'response': jsonDecode(
+      jsonEncode(
+        CreationReadingRule.of(
+          refusingStatuses: [RefusingStatus.parse(429)!],
+          createdAt: JsonPath([JsonKey(JsonFieldName.parse('id')!)]),
+        )!.toJson(),
+      ),
+    ),
+  },
 };
 
-const _cardShapeJson = <String, Object?>{
-  ..._throughXflow,
+const _style = {'escape': 'plain', 'maxLength': 200};
+
+Map<String, Object?> _eachField(String of) => {
+  'eachField': {
+    'of': of,
+    'show': [
+      {'fieldLabel': <String, Object?>{}},
+      {'fieldValue': _style},
+    ],
+  },
+};
+
+final _cardShapeJson = <String, Object?>{
+  ..._throughTheWeb(),
   'approvalCard': {
     'escapeTables': {'plain': <String, Object?>{}},
     'body': {
       'object': {
-        'kind': {'fixed': 'card'},
         'blocks': {
           'list': [
-            {
-              'eachField': {
-                'of': 'whatItDoes',
-                'show': [
-                  {'fieldLabel': <String, Object?>{}},
-                  {
-                    'fieldValue': {'escape': 'plain', 'maxLength': 200},
-                  },
-                ],
-              },
-            },
-            {
-              'eachField': {
-                'of': 'change',
-                'show': [
-                  {'fieldLabel': <String, Object?>{}},
-                  {
-                    'fieldValue': {'escape': 'plain', 'maxLength': 200},
-                  },
-                ],
-              },
-            },
-            {
-              'why': {'escape': 'plain', 'maxLength': 200},
-            },
+            _eachField('whatItDoes'),
+            _eachField('change'),
+            {'why': _style},
           ],
         },
         'approve': {'cardSecret': 'approve'},
@@ -116,8 +127,34 @@ const _cardShapeJson = <String, Object?>{
   },
 };
 
+/// What replaces the card once it is answered.
+final _answeredShapeJson = <String, Object?>{
+  ..._throughTheWeb(
+    then: [
+      {'changedMessage': <String, Object?>{}},
+    ],
+  ),
+  'answeredCard': {
+    'escapeTables': {'plain': <String, Object?>{}},
+    'body': {
+      'object': {
+        'blocks': {
+          'list': [
+            {'result': _style},
+            _eachField('whatItDoes'),
+            _eachField('change'),
+            {'why': _style},
+          ],
+        },
+      },
+    },
+  },
+};
+
 const _postShapeJson = <String, Object?>{
-  ..._throughXflow,
+  'platform': 'teams',
+  'driver': 'xflow-driver',
+  'toConversation': {'pinned': 'conversation'},
   'post': {
     'body': {
       'object': {
@@ -164,6 +201,7 @@ RulesVersion _rules({
         ),
       );
   final cardShape = PostShapeName.parse('card')!;
+  final answeredShape = PostShapeName.parse('answered')!;
   final postShape = PostShapeName.parse('chat')!;
   PostShape shape(Map<String, Object?> json) =>
       PostShape.fromJson(JsonValue.parse(json));
@@ -181,7 +219,10 @@ RulesVersion _rules({
       }),
       postShapes: {
         postShape: shape(_postShapeJson),
-        if (cards) cardShape: shape(_cardShapeJson),
+        if (cards) ...{
+          cardShape: shape(_cardShapeJson),
+          answeredShape: shape(_answeredShapeJson),
+        },
       },
       rules: [
         changes('things', needsFirst),
@@ -199,6 +240,7 @@ RulesVersion _rules({
             where: const Anywhere(),
             goesAs: GoesAsAccount(_account),
             shape: cardShape,
+            answeredShape: answeredShape,
           )!,
       ],
     )!,
@@ -781,6 +823,20 @@ void main() {
     expect(
       await asking.decide(_changeA, _again(0, first: elsewhere)),
       _deniedSaying('no approval card asks about it'),
+    );
+  });
+
+  test('a closed card cannot be changed yet', () async {
+    begin();
+    final card = await asking.asked();
+    asking.press(card.secrets.approve);
+    await asking.cardEnd();
+    expect(
+      await asking.decide(
+        ChangeClosedApprovalCardAction(cardProposal: card.card),
+        ProposedForAnIntent.at(0, 0, 1),
+      ),
+      _deniedSaying('no closed approval card can be changed yet'),
     );
   });
 

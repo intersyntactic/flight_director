@@ -101,6 +101,7 @@ final class ActionOnCard {
       ReadBytesAction() ||
       WriteAction() ||
       PostApprovalCardAction() ||
+      ChangeClosedApprovalCardAction() ||
       AskTheModelAction() => (null, null),
     };
     if (whatItDoes == null || change == null) return null;

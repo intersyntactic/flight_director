@@ -1722,7 +1722,7 @@ void main() {
       'decided.decision.model.granted: not a case',
       'decided.decision.action: `action.action` is not one of `read`, '
           '`read-bytes`, `write`, `run`, `make-web-requests`, `fetch`, '
-          '`post-to-trajectory-conversation`, `post-approval-card`, `model`',
+          '`post-to-trajectory-conversation`, `post-approval-card`, `change-closed-approval-card`, `model`',
     ]);
     for (final why in refusals) {
       expect(why, isNot(contains('SENTINEL')));

@@ -10,6 +10,7 @@ import 'package:is_action_vocabulary/is_action_vocabulary.dart'
     show
         Action,
         AskTheModelAction,
+        ChangeClosedApprovalCardAction,
         FetchAction,
         ModelRequestEntryId,
         MakeWebRequestsAction,
@@ -1244,6 +1245,7 @@ Future<void> runFlightDirectorService({
       ReadBytesAction() ||
       WriteAction() ||
       PostApprovalCardAction() ||
+      ChangeClosedApprovalCardAction() ||
       AskTheModelAction() => null,
     };
   }

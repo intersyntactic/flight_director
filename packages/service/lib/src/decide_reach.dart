@@ -236,7 +236,7 @@ final class GrantsReaches {
   /// with the shape and account it names; null when none does, so nobody can
   /// be asked there.
   PostGrant<ApprovalCardShape>? onApprovalCard(TrajectoryId trajectory) =>
-      _rulesVersion?.approvalCardGrantFor(at: _atOf[trajectory]);
+      _rulesVersion?.approvalCardGrantFor(at: _atOf[trajectory])?.card;
 
   /// The person [from] belongs to, when their okay meets everything [needed]
   /// asks for under the rules in force; null when it doesn't.
