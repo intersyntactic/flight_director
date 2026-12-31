@@ -31,6 +31,7 @@ final _nicksAccount = ActorId.parse('teams:t/nick')!;
 final _stranger = ActorId.parse('teams:t/stranger')!;
 final _start = DateTime.utc(2026, 12, 29, 12);
 final _answerBy = _start.add(const Duration(hours: 1));
+final _takenBy = _start.add(const Duration(minutes: 5));
 final _denied = _entry('the denied proposal');
 final _card = _entry('the card');
 final _action = _bytes('the action');
@@ -52,7 +53,8 @@ void main() {
     deniedProposal: denied ?? _denied,
     action: _bytes(action),
     secrets: secrets ?? _own,
-    answerBy: _answerBy,
+    takenBy: _takenBy,
+    answerWithin: const Duration(hours: 1),
   );
 
   PressOnMessage press({
@@ -84,7 +86,7 @@ void main() {
   setUp(() {
     cards = ApprovalCards(fakeTrajectoryId(utf8.encode('a trajectory')));
     allow();
-    cards.posted(_card, as: _message('m1'));
+    cards.posted(_card, as: _message('m1'), now: _start);
   });
 
   test("a listed person's press of Approve approves that card's action", () {
@@ -136,10 +138,38 @@ void main() {
     expect(outcome(), isA<WaitingForAnswer>());
   });
 
+  group('the time to answer runs', () {
+    DateTime endOf() => cards.open.single.answerBy;
+    setUp(() {
+      cards = ApprovalCards(cards.trajectory);
+      allow();
+    });
+
+    test('from when the card is known to be posted', () {
+      final posted = _start.add(const Duration(minutes: 3));
+      cards.posted(_card, as: _message('m1'), now: posted);
+      expect(endOf(), posted.add(const Duration(hours: 1)));
+    });
+
+    test('from when it had to be taken by, when that is learnt later', () {
+      cards.posted(
+        _card,
+        as: _message('m1'),
+        now: _start.add(const Duration(days: 1)),
+      );
+      expect(endOf(), _takenBy.add(const Duration(hours: 1)));
+    });
+
+    test('from when it had to be taken by, while nobody says what came of '
+        'it', () {
+      expect(endOf(), _takenBy.add(const Duration(hours: 1)));
+    });
+  });
+
   test("one card's secret answers no other card", () {
     final other = _entry('another card');
     allow(card: other, denied: _entry('another'), secrets: _secrets(5));
-    cards.posted(other, as: _message('m2'));
+    cards.posted(other, as: _message('m2'), now: _start);
     expect(answer(press(on: 'm2')), isNull);
     expect(answer(press(on: 'm2', secret: _secrets(5).approve))!.card, other);
   });
@@ -217,15 +247,15 @@ void main() {
 
     test('is handed back once the card is known to be that message', () {
       expect(answer(press()), isNull);
-      final waiting = cards.posted(_card, as: _message('m1'));
+      final waiting = cards.posted(_card, as: _message('m1'), now: _start);
       expect(waiting, [press()]);
       expect(answer(waiting.single), isNotNull);
     });
 
     test('is not handed back for another message, nor twice', () {
       expect(answer(press(on: 'm9')), isNull);
-      expect(cards.posted(_card, as: _message('m1')), isEmpty);
-      expect(cards.posted(_card, as: _message('m9')), isEmpty);
+      expect(cards.posted(_card, as: _message('m1'), now: _start), isEmpty);
+      expect(cards.posted(_card, as: _message('m9'), now: _start), isEmpty);
     });
 
     test('is one of at most a hundred kept, the oldest going first', () {
@@ -233,7 +263,7 @@ void main() {
       for (var i = 0; i < 100; i++) {
         answer(press(on: 'other$i'));
       }
-      expect(cards.posted(_card, as: _message('m1')), isEmpty);
+      expect(cards.posted(_card, as: _message('m1'), now: _start), isEmpty);
     });
   });
 }

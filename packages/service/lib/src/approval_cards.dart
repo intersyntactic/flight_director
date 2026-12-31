@@ -95,14 +95,16 @@ final class ApprovalCards {
 
   /// The flight director allowed the card proposed as [card], which asks
   /// about the action [deniedProposal] first proposed, whose sha256 as the
-  /// card shows it is [action]. Its buttons carry [secrets], and an answer
-  /// counts until [answerBy].
+  /// card shows it is [action]. Its buttons carry [secrets]. No driver takes
+  /// it after [takenBy], and an answer counts for [answerWithin] from when it
+  /// is posted.
   void allowed({
     required EntryId card,
     required EntryId deniedProposal,
     required ObjectId action,
     required ApprovalCardSecrets secrets,
-    required DateTime answerBy,
+    required DateTime takenBy,
+    required Duration answerWithin,
   }) {
     _cards.putIfAbsent(
       card,
@@ -112,21 +114,27 @@ final class ApprovalCards {
         action: action,
         approve: secrets.approve.sha256,
         refuse: secrets.refuse.sha256,
-        answerBy: answerBy,
+        takenBy: takenBy,
+        answerWithin: answerWithin,
       ),
     );
   }
 
-  /// The card proposed as [card] was posted as the message [as]. The presses
+  /// The card proposed as [card] was posted as the message [as], which was
+  /// known at [now]. Its time to be answered runs from then, or from when it
+  /// had to be taken by if that is earlier, as when [now] is after a restart
+  /// long past its posting. The presses
   /// on that message that came before this are to be asked about with
   /// [answerTo] now, in order.
   List<PressOnMessage> posted(
     EntryId card, {
     required ServerAssignedMessageId as,
+    required DateTime now,
   }) {
     final known = _cards[card];
     if (known == null || known.message != null) return const [];
     known.message = as;
+    known.postedBy = now.isBefore(known.takenBy) ? now : known.takenBy;
     final waiting = [
       for (final press in _early)
         if (press.on == as) press,
@@ -254,15 +262,22 @@ final class _Card {
     required this.action,
     required this.approve,
     required this.refuse,
-    required this.answerBy,
-  });
+    required this.takenBy,
+    required this.answerWithin,
+  }) : postedBy = takenBy;
 
   final EntryId id;
   final EntryId deniedProposal;
   final ObjectId action;
   final ApprovalCardSecretSha256 approve;
   final ApprovalCardSecretSha256 refuse;
-  final DateTime answerBy;
+  final DateTime takenBy;
+  final Duration answerWithin;
+
+  /// The latest it can have been posted.
+  DateTime postedBy;
   ServerAssignedMessageId? message;
   ({EntryId entry, HowApprovalCardClosed how})? end;
+
+  DateTime get answerBy => postedBy.add(answerWithin);
 }

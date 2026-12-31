@@ -152,25 +152,26 @@ final class GrantsReaches {
       return RuledNow(Refuse(NoRowCovers(rules: rulesVersion.entry)));
     }
     final folder = _programsServedFor[suit]?.folder;
-    if (folder == null) {
-      return const RuledNow(
-        Refuse(RefusedByRules('no program driver serves this suit yet')),
-      );
-    }
+    // Whose okay the run needs is the row's to say, whether or not a driver
+    // serves the suit just now: a press may arrive while one restarts.
     return _ruledAs(
       found,
       rulesVersion,
       row: (grant) => grant.row,
-      ruling: (grant, by) => GrantRun(
-        by: switch (by) {
-          final AllowedByRow row => row,
-          final AllowedByPerson person => person,
-        },
-        programsIn: folder,
-        stdout: grant.stdout,
-        timeLimit: grant.timeLimit,
-        reliedOn: [rulesVersion.entry],
-      ),
+      ruling: (grant, by) => folder == null
+          ? const Refuse(
+              RefusedByRules('no program driver serves this suit yet'),
+            )
+          : GrantRun(
+              by: switch (by) {
+                final AllowedByRow row => row,
+                final AllowedByPerson person => person,
+              },
+              programsIn: folder,
+              stdout: grant.stdout,
+              timeLimit: grant.timeLimit,
+              reliedOn: [rulesVersion.entry],
+            ),
     );
   }
 

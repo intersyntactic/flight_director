@@ -39,7 +39,6 @@ final class Approvals {
     required this.cardGrant,
     required this.mayOkay,
     required this.postsTo,
-    required this.allowValidFor,
     Random? random,
   }) : _random = random ?? Random.secure();
 
@@ -57,9 +56,6 @@ final class Approvals {
 
   /// Where the trajectory's posts go.
   final PostEndpoint? Function(TrajectoryId trajectory) postsTo;
-
-  /// How long before an allow's `validUntil` it was decided.
-  final Duration allowValidFor;
 
   final Random _random;
   final _on = <TrajectoryId, _OnTrajectory>{};
@@ -141,9 +137,8 @@ final class Approvals {
           ? shown.sha256
           : ObjectId.parse(card.hex)!, // same digest
       secrets: secrets,
-      answerBy: validUntil
-          .subtract(allowValidFor)
-          .add(okay?.needed.answerWithin ?? Duration.zero),
+      takenBy: validUntil,
+      answerWithin: okay?.needed.answerWithin ?? Duration.zero,
     );
   }
 
@@ -314,14 +309,16 @@ final class Approvals {
   }
 
   /// The card proposed as [card] became the message [as], or, when it is
-  /// null, was never posted. Returns the presses on it that came first.
+  /// null, was never posted, as is known at [now]. Returns the presses on it
+  /// that came first.
   List<PressOnMessage> cardEnded(
     EntryId card, {
     required TrajectoryId trajectory,
     required ServerAssignedMessageId? as,
+    required DateTime now,
   }) {
     final cards = _at(trajectory).cards;
-    if (as != null) return cards.posted(card, as: as);
+    if (as != null) return cards.posted(card, as: as, now: now);
     cards.notPosted(card);
     return const [];
   }
@@ -352,6 +349,10 @@ final class Approvals {
   /// The logbook keeps [end] as [entry].
   void closed(ApprovalCardClosed end, {required EntryId entry}) =>
       _at(end.trajectory).cards.closed(end, entry: entry);
+
+  /// Whether [end] would be its card's first.
+  bool isOpen(ApprovalCardClosed end) =>
+      _on[end.trajectory]?.cards.open.any((c) => c.card == end.card) ?? false;
 
   /// Every card still open, for a timer each.
   List<OpenCard> get open => [

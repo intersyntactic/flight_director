@@ -23,6 +23,7 @@ import 'package:is_action_vocabulary/is_action_vocabulary.dart'
 import 'package:is_agent_loop_entries/is_agent_loop_entries.dart'
     show
         ActionProposedByAgentLoop,
+        FirstProposalOfAnAction,
         ModelRequestFromPieces,
         ModelRequestPiece,
         PlaceInTrajectory;
@@ -405,7 +406,7 @@ final class FlightDirectorEntryWriter
   /// Writes [end], how an approval card ended, and returns its entry's id,
   /// which an action allowed on it names.
   Future<EntryId> writeApprovalCardClosed(ApprovalCardClosed end) async {
-    final id = await _logbook.send(ApprovalCardClosed.kind, end.toEntryBody());
+    final id = await _sendUntilKept(ApprovalCardClosed.kind, end.toEntryBody());
     return EntryId.parse(id.hex)!; // same digest
   }
 
@@ -1255,18 +1256,18 @@ Future<void> runFlightDirectorService({
     cardGrant: onApprovalCard,
     mayOkay: personWhoMayOkay,
     postsTo: (trajectory) => atOf[trajectory]?.postEndpoint,
-    allowValidFor: allowValidFor,
   );
 
   // The trajectory of each approval card allowed, by its proposal.
   final cardOn = <EntryId, TrajectoryId>{};
 
-  // The cards a timer already waits on.
-  final cardsTimed = <EntryId>{};
+  // The cards a timer already waits on, each by the time it is set for.
+  final cardsTimed = <OpenCard>{};
 
-  // The presses read before the backlog is in: the logbook may already say,
-  // further on, how the card each is on ended.
-  final bufferedPresses = <({TrajectoryId trajectory, PressOnMessage press})>[];
+  // How each press read before the backlog is in ends its card, by the rules
+  // in force where the press is. The logbook may already say, further on, how
+  // that card ended.
+  final endsInBacklog = <ApprovalCardClosed>[];
 
   // Writes down [end], how a card ended.
   Future<void> writeCardEnd(ApprovalCardClosed end) async =>
@@ -1278,13 +1279,18 @@ Future<void> runFlightDirectorService({
       trajectory: trajectory,
       now: now().toUtc(),
     );
-    if (end != null) await writeCardEnd(end);
+    if (end == null) return;
+    if (caughtUp) {
+      await writeCardEnd(end);
+    } else {
+      endsInBacklog.add(end);
+    }
   }
 
-  // Sets a timer for each open card that has none.
+  // Sets a timer for each open card that has none for when it ends now.
   void timeOpenCards() {
     for (final card in approvals.open) {
-      if (!cardsTimed.add(card.card)) continue;
+      if (!cardsTimed.add(card)) continue;
       dueAfter(_untilPast(card.answerBy, now()), _CardDue(card));
     }
   }
@@ -1547,6 +1553,28 @@ Future<void> runFlightDirectorService({
         grant = found;
         needed = onceOkayed;
     }
+    // What no okay could change comes first, so nobody is asked in vain.
+    final platform = grant.shape.platform;
+    if (!drawsPostsFor.contains(platform)) {
+      return Refuse(
+        RefusedByRules('nothing here draws posts for ${platform.value}'),
+      );
+    }
+    final built = orNullIfItThrows(entry.id, () {
+      final request = DrawingRequest.of(
+        proposal: entry.id,
+        trajectory: entry.trajectory,
+        shape: grant.shape,
+        to: grant.to,
+        content: action.content,
+      );
+      // Encoded here so that text it can't encode throws inside the guard.
+      request?.toEntryBody();
+      return (request: request);
+    });
+    if (built == null) return postFailed;
+    final request = built.request;
+    if (request == null) return const Refuse(DrawingDoesNotFitShape());
     final AllowedByRowOrPerson by;
     if (needed case final needed?) {
       switch (orNullIfItThrows(
@@ -1574,27 +1602,6 @@ Future<void> runFlightDirectorService({
     } else {
       by = AllowedByRow(grant.row, rules: grant.version);
     }
-    final platform = grant.shape.platform;
-    if (!drawsPostsFor.contains(platform)) {
-      return Refuse(
-        RefusedByRules('nothing here draws posts for ${platform.value}'),
-      );
-    }
-    final built = orNullIfItThrows(entry.id, () {
-      final request = DrawingRequest.of(
-        proposal: entry.id,
-        trajectory: entry.trajectory,
-        shape: grant.shape,
-        to: grant.to,
-        content: action.content,
-      );
-      // Encoded here so that text it can't encode throws inside the guard.
-      request?.toEntryBody();
-      return (request: request);
-    });
-    if (built == null) return postFailed;
-    final request = built.request;
-    if (request == null) return const Refuse(DrawingDoesNotFitShape());
     final asked = await writeDrawingRequest(request);
     if (asked == null) {
       return const Refuse(
@@ -1679,9 +1686,21 @@ Future<void> runFlightDirectorService({
           ruledOnPost = const Refuse(RefusedByRules('not a post'));
         }
 
-        // [ruled], with any okay it needs taken into account.
-        R settled<R>(Ruled<R> ruled, R Function(Refuse refusal) refused) =>
-            approvals.settle(
+        LiveTextGrant? liveText;
+        // The decision on it, with any okay it needs taken into account, or
+        // [asIfOkayed], as it would be once someone gave that okay.
+        FlightDirectorDecisionOnAction? decide({bool asIfOkayed = false}) {
+          R settled<R>(Ruled<R> ruled, R Function(Refuse refusal) refused) {
+            if (asIfOkayed) {
+              if (ruled case RuledOnceOkayed(
+                :final needed,
+                :final onceOkayed,
+              )) {
+                // Never written down, so any approval does.
+                return onceOkayed(needed.people.first, entry.id);
+              }
+            }
+            return approvals.settle(
               ruled,
               trajectory: entry.trajectory,
               place: proposal.place,
@@ -1689,60 +1708,74 @@ Future<void> runFlightDirectorService({
               postsAs: null,
               refused: refused,
             );
-        LiveTextGrant? liveText;
-        final decided = orNullIfItThrows(
-          entry.id,
-          () => proposal.decided(
-            agency: agency,
-            validUntil: now().toUtc().add(allowValidFor),
-            // Nothing yet tracks which entries on the trajectory's chain
-            // block a change, so nothing is ever blocked.
-            blocked: const <BlockingEntry>{},
-            modelDriverOf: (account) => modelDriversByAccount[account],
-            onRead: (path) => onRead(entry.trajectory, path),
-            onWrite: (action) => onWrite(entry.trajectory, action),
-            onRun: (action) => settled(
-              onRun(entry.trajectory, trajectory.suit, action),
-              (refusal) => refusal,
-            ),
-            onWebRequests: (action) => settled(
-              onWebRequests(entry.trajectory, action),
-              (refusal) => refusal,
-            ),
-            onFetch: (action) => settled(
-              onFetch(entry.trajectory, action),
-              (refusal) => refusal,
-            ),
-            onModelCall: (action) {
-              final ruling = onModelCall(
-                entry.trajectory,
-                action,
-                EntriesReadFromTrajectory(
+          }
+
+          return orNullIfItThrows(
+            entry.id,
+            () => proposal.decided(
+              agency: agency,
+              validUntil: now().toUtc().add(allowValidFor),
+              // Nothing yet tracks which entries on the trajectory's chain
+              // block a change, so nothing is ever blocked.
+              blocked: const <BlockingEntry>{},
+              modelDriverOf: (account) => modelDriversByAccount[account],
+              onRead: (path) => onRead(entry.trajectory, path),
+              onWrite: (action) => onWrite(entry.trajectory, action),
+              onRun: (action) => settled(
+                onRun(entry.trajectory, trajectory.suit, action),
+                (refusal) => refusal,
+              ),
+              onWebRequests: (action) => settled(
+                onWebRequests(entry.trajectory, action),
+                (refusal) => refusal,
+              ),
+              onFetch: (action) => settled(
+                onFetch(entry.trajectory, action),
+                (refusal) => refusal,
+              ),
+              onModelCall: (action) {
+                final ruling = onModelCall(
                   entry.trajectory,
-                  _entriesTheCallNames(
-                    modelRequestEntriesOf[entry.trajectory] ?? const {},
-                    action.requestEntry,
+                  action,
+                  EntriesReadFromTrajectory(
+                    entry.trajectory,
+                    _entriesTheCallNames(
+                      modelRequestEntriesOf[entry.trajectory] ?? const {},
+                      action.requestEntry,
+                    ),
                   ),
-                ),
-              );
-              switch (ruling) {
-                case Refuse():
-                  return ruling;
-                case GrantModelCall(:final settings, :final entries):
-                  liveText = canShowTextLive(settings) ? ruling.liveText : null;
-                  return GrantModelCall(
-                    settings,
-                    entries: entries,
-                    liveText: liveText,
-                    reliedOn: ruling.reliedOn,
-                  );
-              }
-            },
-            onPost: (_) => ruledOnPost,
-            onApprovalCard: (action) =>
-                approvals.cardFor(entry.trajectory, action),
-          ),
-        );
+                );
+                switch (ruling) {
+                  case Refuse():
+                    return ruling;
+                  case GrantModelCall(:final settings, :final entries):
+                    liveText = canShowTextLive(settings)
+                        ? ruling.liveText
+                        : null;
+                    return GrantModelCall(
+                      settings,
+                      entries: entries,
+                      liveText: liveText,
+                      reliedOn: ruling.reliedOn,
+                    );
+                }
+              },
+              onPost: (_) => ruledOnPost,
+              onApprovalCard: (action) =>
+                  approvals.cardFor(entry.trajectory, action),
+            ),
+          );
+        }
+
+        var decided = decide();
+        // Nobody is asked to okay what would be refused all the same.
+        if ((decided?.decision, proposal.place) case (
+          Deny(reason: WaitsOnPerson()),
+          FirstProposalOfAnAction(),
+        )) {
+          final okayed = decide(asIfOkayed: true);
+          if (okayed == null || okayed.decision is Deny) decided = okayed;
+        }
         if (decided == null) {
           await writeRefusal(proposal.refusedAsDecidingFailed());
           return;
@@ -1955,6 +1988,10 @@ Future<void> runFlightDirectorService({
             '${raw.card.card.hex}: nobody answered its approval card in time',
           );
           await writeCardEnd(end);
+        } else {
+          // Not yet by this clock, which may have been set back since.
+          cardsTimed.remove(raw.card);
+          timeOpenCards();
         }
         continue;
       }
@@ -1999,10 +2036,10 @@ Future<void> runFlightDirectorService({
             }
           }
           bufferedChoices.clear();
-          for (final (:trajectory, :press) in bufferedPresses) {
-            await takePress(trajectory, press);
+          for (final end in endsInBacklog) {
+            if (approvals.isOpen(end)) await writeCardEnd(end);
           }
-          bufferedPresses.clear();
+          endsInBacklog.clear();
           timeOpenCards();
           for (final entry in buffered) {
             await considerUnlessAnswered(entry);
@@ -2058,18 +2095,13 @@ Future<void> runFlightDirectorService({
               :final approvalCardSecretSha256,
               :final verdict,
             ):
-              final press = (
+              await takePress(trajectory, (
                 event: event,
                 from: from,
                 on: to,
                 secret: approvalCardSecretSha256,
                 verdict: verdict,
-              );
-              if (caughtUp) {
-                await takePress(trajectory, press);
-              } else {
-                bufferedPresses.add((trajectory: trajectory, press: press));
-              }
+              ));
             case EventJoinsMission<TrajectoryMakeup, RulesTable>():
             case EventNotAdmittedRead<TrajectoryMakeup, RulesTable>():
             case NotADecision<TrajectoryMakeup, RulesTable>():
@@ -2304,9 +2336,11 @@ Future<void> runFlightDirectorService({
               proposal,
               trajectory: trajectory,
               as: _cardPosted(body),
+              now: now().toUtc(),
             )) {
               await takePress(trajectory, press);
             }
+            if (caughtUp) timeOpenCards();
           }
           if (builtFileRunOf.remove(proposal) case final run?) {
             switch (_builtFileSaved(body)) {

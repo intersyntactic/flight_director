@@ -20,6 +20,8 @@ import 'package:is_docking_station_entries/is_docking_station_entries.dart'
         ShownMessageJudgedOnTrajectory,
         TrajectoryClosedByOperator,
         encodeDecision;
+import 'package:is_driver_unit_take_loop/is_driver_unit_take_loop.dart'
+    show UnitRun;
 import 'package:is_flight_director_entries/is_flight_director_entries.dart';
 import 'package:is_flight_director_service/is_flight_director_service.dart';
 import 'package:is_flight_rules/is_flight_rules.dart';
@@ -40,8 +42,11 @@ import 'package:is_node_vocabulary/is_node_vocabulary.dart'
         RuleName,
         TrajectoryId;
 import 'package:is_outcome_vocabulary/is_outcome_vocabulary.dart';
+import 'package:is_program_request_vocabulary/is_program_request_vocabulary.dart';
 import 'package:is_relayed_event_vocabulary/is_relayed_event_vocabulary.dart'
     show EventKey, ShownMessageJudged;
+import 'package:is_trajectory_os_user_vocabulary/is_trajectory_os_user_vocabulary.dart'
+    show ProgramDriverUser;
 import 'package:is_web_address_vocabulary/is_web_address_vocabulary.dart'
     show AddressPrefix, Origin, PathPrefix, WebPath;
 import 'package:is_web_request_vocabulary/is_web_request_vocabulary.dart';
@@ -61,6 +66,9 @@ final _melsAccount = ActorId.parse('teams:t/mel')!;
 final _stranger = ActorId.parse('teams:t/stranger')!;
 final _cardMessage = ServerAssignedMessageId.parse('card-1')!;
 const _answerWithin = Duration(minutes: 10);
+
+/// How long a driver has to take what is allowed.
+const _allowedFor = Duration(minutes: 5);
 
 final _first = ProposedForAnIntent.at(0, 0, 0);
 
@@ -233,6 +241,17 @@ RulesVersion _rules({
           shape: postShape,
           needsFirst: needsFirst,
         )!,
+        MayRunProgram(
+          name: _row('run-dart'),
+          where: const Anywhere(),
+          needsFirst: needsFirst,
+          grant: GrantToRunProgram.of(
+            program: _dart,
+            stdin: const TakesNoStdin(),
+            flags: const [],
+            stdout: const StdoutToOutcome(),
+          )!,
+        ),
         if (cards)
           MayPostApprovalCard.of(
             name: _row('may-ask'),
@@ -259,6 +278,10 @@ MakeWebRequestsAction _change(String path, [String? andThen]) =>
       ])!,
     );
 
+final _dart = ProgramName.parse('dart')!;
+final _run = RunAction(_dart, Args.parse([])!);
+final _suitDriver = ProgramDriverUser.of(suitNumbered(1));
+final _driverRun = UnitRun.parse('a' * 32)!;
 final _changeA = _change('/v1/things/a');
 final _post = PostAction(PostContent(text: PostText.parse('hi there')!));
 
@@ -267,6 +290,10 @@ final _post = PostAction(PostContent(text: PostText.parse('hi there')!));
 final class _HeldInMemory implements SendsToTheLogbook {
   final entries = <Entry>[];
   var _more = Completer<void>();
+
+  /// How many of the next sends of a card's end the logbook can't be reached
+  /// for.
+  var cardEndsLost = 0;
 
   void keep(Entry entry) {
     if (entries.any((e) => e.id == entry.id)) return;
@@ -282,6 +309,10 @@ final class _HeldInMemory implements SendsToTheLogbook {
     Uint8List body, {
     ObjectId? previous,
   }) async {
+    if (kind == ApprovalCardClosed.kind && cardEndsLost > 0) {
+      cardEndsLost--;
+      throw const LogbookFailed('not reachable');
+    }
     final entry = logbookEntry(kind, previous, body);
     keep(entry);
     return entry.id;
@@ -306,10 +337,13 @@ final class _HeldInMemory implements SendsToTheLogbook {
 /// A clock only [advance] moves, and the timers it sets off.
 final class _MovedByHand {
   var now = DateTime.utc(2027);
+
+  /// How far the system clock has been set back.
+  var _setBack = Duration.zero;
   final _timers = <_TimerByHand>[];
 
   Timer start(Duration wait, void Function() then) {
-    final timer = _TimerByHand(now.add(wait), then);
+    final timer = _TimerByHand(now.add(_setBack + wait), then);
     _timers.add(timer);
     return timer;
   }
@@ -317,8 +351,14 @@ final class _MovedByHand {
   void advance(Duration by) {
     now = now.add(by);
     for (final timer in [..._timers]) {
-      if (timer.isActive && !timer.at.isAfter(now)) timer.fire();
+      if (timer.isActive && !timer.at.isAfter(now.add(_setBack))) timer.fire();
     }
+  }
+
+  /// The system clock goes back [by]; timers, which count time passed, don't.
+  void setBack(Duration by) {
+    now = now.subtract(by);
+    _setBack += by;
   }
 }
 
@@ -345,7 +385,8 @@ final class _TimerByHand implements Timer {
 
 /// One trajectory, the logbook it is in, and the service deciding on it.
 final class _Asking {
-  _Asking({RulesVersion? rules}) : rules = rules ?? _rules() {
+  _Asking({RulesVersion? rules, this.drawsPosts = true})
+    : rules = rules ?? _rules() {
     final started = admittedStartingTrajectory(postEndpoint: teamsPostEndpoint);
     trajectory = started.trajectory;
     mission = started.mission;
@@ -359,6 +400,8 @@ final class _Asking {
   final logbook = _HeldInMemory();
   final clock = _MovedByHand();
   final said = <String>[];
+  final bool drawsPosts;
+  final _rulesFrom = <TrajectoryId, RulesVersion>{};
   late final TrajectoryId trajectory;
   late final MissionId mission;
   late ObjectId _head;
@@ -394,13 +437,17 @@ final class _Asking {
       say: said.add,
       now: () => clock.now,
       startTimer: clock.start,
-      onTrajectoryStarted: (trajectory, at, makeup, admission) =>
-          grants.noteTrajectoryStart(
-            trajectory,
-            at: at,
-            makeup: makeup,
-            admission: admission,
-          ),
+      onTrajectoryStarted: (trajectory, at, makeup, admission) {
+        if (_rulesFrom[trajectory] case final rules?) {
+          grants.noteRulesVersion(rules);
+        }
+        grants.noteTrajectoryStart(
+          trajectory,
+          at: at,
+          makeup: makeup,
+          admission: admission,
+        );
+      },
       agency: testAgency,
       modelDriversByAccount: const {},
       onRead: grants.onRead,
@@ -410,7 +457,7 @@ final class _Asking {
       onFetch: grants.onFetch,
       onModelCall: grants.onModelCall,
       onPost: grants.onPost,
-      drawsPostsFor: {_teams},
+      drawsPostsFor: {if (drawsPosts) _teams},
       drainOn: drain.stream,
     )..ignore(); // awaited in [stop], which still throws what it ended with
   }
@@ -420,6 +467,26 @@ final class _Asking {
     rules = to;
     _grants!.noteRulesVersion(to);
   }
+
+  /// [to] is in force from here in the logbook on, after a restart too. A
+  /// rules file can hold no card row yet, so another trajectory's start
+  /// stands in for the entry.
+  void logRules(RulesVersion to) {
+    final started = admittedStartingTrajectory(
+      delivery: 'rules ${_rulesFrom.length}',
+    );
+    _rulesFrom[started.trajectory] = to;
+    logbook.keep(started.entry);
+  }
+
+  void programDriverServes() => _grants!.noteProgramDriverServing(
+    _suitDriver,
+    _driverRun,
+    ProgramsFolder.parse('/opt/programs')!,
+  );
+
+  void programDriverStops() =>
+      _grants!.noteProgramDriverStopped(_suitDriver, _driverRun);
 
   Future<void> stop() async {
     final service = _service;
@@ -609,8 +676,8 @@ Matcher _allowedOn(EntryId approval) => isA<AllowedWebRequests>().having(
 void main() {
   late _Asking asking;
 
-  void begin({RulesVersion? rules}) {
-    asking = _Asking(rules: rules)..start();
+  void begin({RulesVersion? rules, bool drawsPosts = true}) {
+    asking = _Asking(rules: rules, drawsPosts: drawsPosts)..start();
     addTearDown(asking.stop);
   }
 
@@ -742,6 +809,87 @@ void main() {
       _deniedSaying('nobody answered its approval card in time'),
     );
     expect(asking.cardEnds, hasLength(1));
+  });
+
+  test('no press on an answered card counts, though it carries a secret of '
+      "the card's", () async {
+    begin();
+    final card = await asking.asked();
+    asking.press(card.secrets.approve);
+    await asking.cardEnd();
+    asking.press(card.secrets.refuse, button: CardButton.refuse);
+    expect(await asking.decide(_changeA, _again(0)), _allowedOn(approval()));
+    asking.press(card.secrets.approve);
+    expect(
+      await asking.decide(_changeA, _again(1)),
+      _deniedSaying('already used once'),
+    );
+    expect(asking.cardEnds, hasLength(1));
+  });
+
+  test('the time to answer runs from when the card is posted', () async {
+    begin();
+    final card = await asking.asked(posted: false);
+    asking.clock.advance(const Duration(minutes: 4));
+    asking.cardPosted(card.card);
+    await asking.decide(_changeA, _again(0)); // the outcome has been read
+    asking.clock.advance(const Duration(minutes: 9));
+    expect(await asking.decide(_changeA, _again(1)), _waitsOnHart);
+    expect(asking.cardEnds, isEmpty);
+    asking.clock.advance(const Duration(minutes: 1, seconds: 1));
+    expect((await asking.cardEnd()).how, isA<ClosedByTimeout>());
+  });
+
+  test(
+    'a card whose time is up by a clock since set back still ends',
+    () async {
+      begin();
+      await asking.asked();
+      await asking.decide(_changeA, _again(0)); // the outcome has been read
+      asking.clock
+        ..setBack(const Duration(seconds: 2))
+        ..advance(_answerWithin + const Duration(seconds: 1));
+      expect(await asking.decide(_changeA, _again(1)), _waitsOnHart);
+      asking.clock.advance(const Duration(seconds: 2));
+      expect((await asking.cardEnd()).how, isA<ClosedByTimeout>());
+    },
+  );
+
+  test("an answer survives the logbook being out of reach", () async {
+    begin();
+    final card = await asking.asked();
+    asking.logbook.cardEndsLost = 2;
+    asking.press(card.secrets.approve);
+    expect((await asking.cardEnd()).how, isA<ClosedByApproval>());
+    expect(await asking.decide(_changeA, _again(0)), _allowedOn(approval()));
+  });
+
+  test("a run's card can be asked for and answered while its program driver "
+      'restarts', () async {
+    begin();
+    asking.programDriverServes();
+    final denied = asking.propose(_run, _first);
+    expect(await asking.decisionOn(denied), _waitsOnHart);
+    asking.programDriverStops();
+    final card = asking.proposeCard(denied);
+    final secrets = switch (await asking.decisionOn(card)) {
+      AllowedPost(granted: ApprovalCardGrant(:final cardSecrets)) =>
+        cardSecrets,
+      final other => fail('no card: $other'),
+    };
+    asking
+      ..cardPosted(card)
+      ..press(secrets.approve);
+    expect((await asking.cardEnd()).how, isA<ClosedByApproval>());
+    asking.programDriverServes();
+    expect(
+      await asking.decide(_run, _again(0)),
+      isA<AllowedRun>().having(
+        (d) => d.by,
+        'by',
+        isA<AllowedByPerson>().having((b) => b.person, 'person', _hart),
+      ),
+    );
   });
 
   test('a card that was never posted leaves nothing to answer', () async {
@@ -877,6 +1025,22 @@ void main() {
   });
 
   group('nobody is asked, and the refusal says so, when', () {
+    test('it would be refused once okayed', () async {
+      begin();
+      expect(
+        await asking.decide(_run, _first),
+        _deniedSaying('no program driver serves this suit yet'),
+      );
+    });
+
+    test('nothing here draws the post', () async {
+      begin(drawsPosts: false);
+      expect(
+        await asking.decide(_post, _first),
+        _deniedSaying('nothing here draws posts for teams'),
+      );
+    });
+
     test('no row lets a card in', () async {
       begin(rules: _rules(cards: false));
       expect(
@@ -978,6 +1142,31 @@ void main() {
       );
     });
 
+    for (final (name, posted) in [
+      ('', true),
+      (' that came before its card was posted', false),
+    ]) {
+      test('a press$name that counted for nothing when made still does, though '
+          'the rules have since let that person answer', () async {
+        begin();
+        final card = await asking.asked(posted: posted);
+        asking.press(card.secrets.approve, from: _melsAccount);
+        if (!posted) asking.cardPosted(card.card);
+        expect(await asking.decide(_changeA, _again(0)), _waitsOnHart);
+        asking.logRules(_rules(asks: AnyOfPeople.of([_hart, _mel])));
+        await asking.restart();
+        final again = await asking.decide(_changeA, _again(1));
+        expect(again, isA<Deny>());
+        expect(asking.cardEnds, isEmpty);
+        // The same press now, under the rules now in force, does count.
+        asking.press(card.secrets.approve, from: _melsAccount);
+        expect(
+          (await asking.cardEnd()).how,
+          isA<ClosedByApproval>().having((h) => h.person, 'person', _mel),
+        );
+      });
+    }
+
     test('a used approval stays used', () async {
       begin();
       final card = await asking.asked();
@@ -994,7 +1183,9 @@ void main() {
       begin();
       final card = await asking.asked();
       await asking.stop();
-      asking.clock.advance(_answerWithin + const Duration(seconds: 1));
+      asking.clock.advance(
+        _allowedFor + _answerWithin + const Duration(seconds: 1),
+      );
       asking
         ..press(card.secrets.approve)
         ..start()
