@@ -1166,7 +1166,9 @@ Future<void> runFlightDirectorService({
   onModelCall,
   required PostLookup Function(TrajectoryId trajectory, PostAction action)
   onPost,
-  required CardGrants? Function(TrajectoryId trajectory) onApprovalCard,
+  required CardGrants? Function(TrajectoryId trajectory, {EntryId? under})
+  onApprovalCard,
+  required bool Function() rulesInForce,
   required PersonName? Function(ActorId from, OkayNeeded needed)
   personWhoMayOkay,
   required Future<EntryId> Function(ApprovalCardClosed end)
@@ -1267,6 +1269,7 @@ Future<void> runFlightDirectorService({
   final approvals = Approvals(
     okayFor: okayFor,
     cardGrant: onApprovalCard,
+    rulesInForce: rulesInForce,
     mayOkay: personWhoMayOkay,
     postsTo: (trajectory) => atOf[trajectory]?.postEndpoint,
     changeValidFor: cardChangeValidFor,

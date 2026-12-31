@@ -186,6 +186,7 @@ Future<void> main() async {
       onPost: grants.onPost,
       onApprovalCard: grants.onApprovalCard,
       personWhoMayOkay: grants.personWhoMayOkay,
+      rulesInForce: () => grants.rulesInForce,
       writeApprovalCardClosed: writer.writeApprovalCardClosed,
       writeDrawingRequest: writer.writeDrawingRequest,
       writeLiveTextPermission: writer.writeLiveTextPermission,

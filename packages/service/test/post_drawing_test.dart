@@ -245,6 +245,7 @@ void main() {
         writeDrawingRequest: entries.writeDrawingRequest,
         onApprovalCard: grants.onApprovalCard,
         personWhoMayOkay: grants.personWhoMayOkay,
+        rulesInForce: () => grants.rulesInForce,
         writeApprovalCardClosed: entries.writeApprovalCardClosed,
         writeLiveTextPermission: entries.writeLiveTextPermission,
         writeOutcomeExtending: entries.writeOutcomeExtending,

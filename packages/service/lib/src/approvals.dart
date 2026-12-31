@@ -42,6 +42,7 @@ final class Approvals {
   Approvals({
     required this.okayFor,
     required this.cardGrant,
+    required this.rulesInForce,
     required this.mayOkay,
     required this.postsTo,
     required this.changeValidFor,
@@ -54,8 +55,13 @@ final class Approvals {
   okayFor;
 
   /// The row that lets an approval card into the trajectory's conversation,
-  /// and what replaces the card once it is closed.
-  final CardGrants? Function(TrajectoryId trajectory) cardGrant;
+  /// and what replaces the card once it is closed: by the rules in force, or
+  /// by the version `under`.
+  final CardGrants? Function(TrajectoryId trajectory, {EntryId? under})
+  cardGrant;
+
+  /// Whether there are rules in force to go by.
+  final bool Function() rulesInForce;
 
   /// Whom an account belongs to, when their okay is one [OkayNeeded] takes.
   final PersonName? Function(ActorId from, OkayNeeded needed) mayOkay;
@@ -111,8 +117,12 @@ final class Approvals {
             secrets: card.cardSecrets,
             validUntil: validUntil,
           );
-          // Kept from now, so the card can still change if the row goes.
-          if (cardGrant(on.trajectory) case (:final answered, card: _)) {
+          // Kept from now, so the card can still change if the row goes. The
+          // version that allowed it may no longer be the newest read.
+          if (cardGrant(on.trajectory, under: by.rules) case (
+            :final answered,
+            card: _,
+          )) {
             on.changeable[decision.proposed] = _Changeable(
               card,
               by: by,
@@ -214,7 +224,7 @@ final class Approvals {
       Refuse(WaitsOnPerson.of(needed.people)!), // never empty
     );
     if (place is! ProposedAgainAfterVerdict) {
-      final why = _whyNotAsked(trajectory, shown, needed.people);
+      final why = _whyNotAsked(trajectory, shown);
       return why == null ? waits : NotOkayed(Refuse(RefusedByRules(why)));
     }
     final on = _at(trajectory);
@@ -265,13 +275,8 @@ final class Approvals {
     };
   }
 
-  /// Why no card can ask [people] about [shown] on [trajectory]; null when
-  /// one can.
-  String? _whyNotAsked(
-    TrajectoryId trajectory,
-    ActionOnCard shown,
-    Set<PersonName> people,
-  ) {
+  /// Why no card can ask about [shown] on [trajectory]; null when one can.
+  String? _whyNotAsked(TrajectoryId trajectory, ActionOnCard shown) {
     final grants = cardGrant(trajectory);
     if (grants == null) {
       return "it needs a person's okay, and no approval card may be posted "
@@ -285,27 +290,27 @@ final class Approvals {
       content: content,
       secrets: _newSecrets(),
     )) {
-      CardWritten() => _whyNoChange(grants, trajectory, content, people),
+      CardWritten() => _whyNoChange(grants, trajectory, content),
       final CardNotWritten why => _whyNoCard(why),
     };
   }
 
   /// Why a card saying [content] could not be changed, whatever its end and
-  /// whoever of [people] answers it; null when it always could. Its buttons
-  /// would then stay for good.
+  /// whoever answers it; null when it always could. Its buttons would then
+  /// stay for good. The rules may name more people before it is answered, so
+  /// it needs room for the longest name they can hold.
   static String? _whyNoChange(
     CardGrants grants,
     TrajectoryId trajectory,
     ApprovalCardContent content,
-    Set<PersonName> people,
   ) {
-    final names = people.map(_nameOnCard);
     for (final result in [
       const CardTimedOut(),
-      for (final name in names) ...[CardApproved(name), CardRefused(name)],
+      CardApproved(_longestName),
+      CardRefused(_longestName),
     ]) {
       if (grants.answered.write(
-            posted: PostedMessage.answering(grants.card.to, _anyMessage),
+            posted: PostedMessage.answering(grants.card.to, _longestMessageId),
             trajectory: trajectory,
             content: content,
             result: result,
@@ -317,8 +322,12 @@ final class Approvals {
     return null;
   }
 
-  /// Stands in for the id of a card not yet posted.
-  static final _anyMessage = ServerAssignedMessageId.parse('1')!;
+  static final _longestName = CardPersonName.of(
+    'M' * RulesTable.longestPersonName,
+  )!;
+
+  /// As long as the id of a card not yet posted may be.
+  static final _longestMessageId = ServerAssignedMessageId.parse('1' * 256)!;
 
   /// The ruling on [action], a card the loop proposes on [trajectory].
   ApprovalCardRuling cardFor(
@@ -346,8 +355,7 @@ final class Approvals {
       return refuse('no approval card may be posted here');
     }
     final content = _contentOf(shown, why: action.why);
-    if (_whyNoChange(grants, trajectory, content, okay.needed.people)
-        case final why?) {
+    if (_whyNoChange(grants, trajectory, content) case final why?) {
       return refuse(why);
     }
     final grant = grants.card;
@@ -375,6 +383,7 @@ final class Approvals {
     ChangeClosedApprovalCardAction action, {
     required DateTime now,
   }) {
+    if (!rulesInForce()) return const Refuse(NoRulesEntry());
     Refuse refuse(String why) => Refuse(RefusedByRules(why));
     final on = _at(trajectory);
     final changeable = on.changeable[action.cardProposal];

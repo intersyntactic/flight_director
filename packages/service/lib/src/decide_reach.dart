@@ -68,6 +68,9 @@ final class GrantsReaches {
   final _builtFilesOf = <TrajectoryId, Map<(ObjectId, MediaType), EntryId>>{};
   RulesVersion? _rulesVersion;
 
+  /// Every version read, by its entry.
+  final _everyVersion = <EntryId, RulesVersion>{};
+
   /// [trajectory]'s own makeup, the entry that admitted it, and where its
   /// conversation is, read from the admitted entry that started it.
   void noteTrajectoryStart(
@@ -83,7 +86,12 @@ final class GrantsReaches {
 
   void noteRulesVersion(RulesVersion? version) {
     _rulesVersion = version;
+    if (version != null) _everyVersion[version.entry] = version;
   }
+
+  /// Whether there are rules to go by: none before the first version, nor
+  /// while the newest can't be read.
+  bool get rulesInForce => _rulesVersion != null;
 
   void noteAllowedCallSettingsChoice(
     TrajectoryId trajectory,
@@ -236,8 +244,11 @@ final class GrantsReaches {
   /// The row that lets an approval card into [trajectory]'s conversation,
   /// with the shape and account it names; null when none does, so nobody can
   /// be asked there.
-  CardGrants? onApprovalCard(TrajectoryId trajectory) =>
-      _rulesVersion?.approvalCardGrantFor(at: _atOf[trajectory]);
+  ///
+  /// By the rules in force, or by the version [under] when it is given.
+  CardGrants? onApprovalCard(TrajectoryId trajectory, {EntryId? under}) =>
+      (under == null ? _rulesVersion : _everyVersion[under])
+          ?.approvalCardGrantFor(at: _atOf[trajectory]);
 
   /// The person [from] belongs to, when their okay meets everything [needed]
   /// asks for under the rules in force; null when it doesn't.

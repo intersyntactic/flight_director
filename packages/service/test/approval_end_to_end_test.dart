@@ -64,6 +64,7 @@ final _hartsAccount = ActorId.parse('teams:t/hart')!;
 final _mel = PersonName.parse('mel')!;
 final _melsAccount = ActorId.parse('teams:t/mel')!;
 final _maryAnnsAccount = ActorId.parse('teams:t/mary-ann')!;
+final _longestNamesAccount = ActorId.parse('teams:t/longest')!;
 final _stranger = ActorId.parse('teams:t/stranger')!;
 final _cardMessage = ServerAssignedMessageId.parse('card-1')!;
 const _answerWithin = Duration(minutes: 10);
@@ -136,8 +137,12 @@ final _cardShapeJson = <String, Object?>{
 };
 
 /// What replaces the card once it is answered, with room for [resultRoom]
-/// characters saying how it ended.
-Map<String, Object?> _answeredShapeJson({int resultRoom = 200}) => {
+/// characters saying how it ended, in [mostBytes] at most, naming the message
+/// it replaces in its body too.
+Map<String, Object?> _answeredShapeJson({
+  int resultRoom = 200,
+  int? mostBytes,
+}) => {
   ..._throughTheWeb(
     then: [
       {'changedMessage': <String, Object?>{}},
@@ -145,8 +150,10 @@ Map<String, Object?> _answeredShapeJson({int resultRoom = 200}) => {
   ),
   'answeredCard': {
     'escapeTables': {'plain': <String, Object?>{}},
+    'mostBytes': ?mostBytes,
     'body': {
       'object': {
+        'replaces': {'changedMessage': <String, Object?>{}},
         'blocks': {
           'list': [
             {
@@ -181,10 +188,15 @@ const _postShapeJson = <String, Object?>{
 
 RuleName _row(String name) => RuleName.parse(name)!;
 
+/// The most characters a card may need to say how it ended.
+final _longestResult = 'Approved by '.length + RulesTable.longestPersonName;
+
 NeedsOkayFrom _okayFrom(Who who) => NeedsOkayFrom(
   who,
   answerWithin: AnswerWithin.ofSeconds(_answerWithin.inSeconds)!,
 );
+
+var _versions = 0;
 
 /// Rules under which a change to the site's things, and a post, each go once
 /// [asks], or else Hart, okays them, the post as [postsAs]; a change to its
@@ -195,6 +207,7 @@ RulesVersion _rules({
   Who? asks,
   Account? postsAs,
   int resultRoom = 200,
+  int? mostBytes,
 }) {
   final needsFirst = needsOkay
       ? _okayFrom(asks ?? Person(_hart))
@@ -218,7 +231,8 @@ RulesVersion _rules({
   PostShape shape(Map<String, Object?> json) =>
       PostShape.fromJson(JsonValue.parse(json));
   return RulesVersion(
-    fakeEntryId(Uint8List.fromList([9, 9, 9])),
+    // Each its own version, as each entry in the logbook is.
+    fakeEntryId(Uint8List.fromList([9, 9, _versions++])),
     RulesTable.of(
       startingModel: ModelAndAccount(
         account: _account,
@@ -229,12 +243,17 @@ RulesVersion _rules({
         _hart: {_hartsAccount},
         _mel: {_melsAccount},
         PersonName.parse('mary-ann')!: {_maryAnnsAccount},
+        PersonName.parse('m' * RulesTable.longestPersonName)!: {
+          _longestNamesAccount,
+        },
       }),
       postShapes: {
         postShape: shape(_postShapeJson),
         if (cards) ...{
           cardShape: shape(_cardShapeJson),
-          answeredShape: shape(_answeredShapeJson(resultRoom: resultRoom)),
+          answeredShape: shape(
+            _answeredShapeJson(resultRoom: resultRoom, mostBytes: mostBytes),
+          ),
         },
       },
       rules: [
@@ -442,6 +461,7 @@ final class _Asking {
       writeDrawingRequest: writer.writeDrawingRequest,
       onApprovalCard: grants.onApprovalCard,
       personWhoMayOkay: grants.personWhoMayOkay,
+      rulesInForce: () => grants.rulesInForce,
       writeApprovalCardClosed: writer.writeApprovalCardClosed,
       writeLiveTextPermission: writer.writeLiveTextPermission,
       writeOutcomeExtending: writer.writeOutcomeExtending,
@@ -481,6 +501,9 @@ final class _Asking {
     rules = to;
     _grants!.noteRulesVersion(to);
   }
+
+  /// The newest rules version can't be read.
+  void noRulesInForce() => _grants!.noteRulesVersion(null);
 
   /// [to] is in force from here in the logbook on, after a restart too. A
   /// rules file can hold no card row yet, so another trajectory's start
@@ -1090,6 +1113,59 @@ void main() {
       expect(await change(card.card), changesItToSay('Approved by Hart'));
     });
 
+    test('names whoever answered, added to the rules since or not', () async {
+      final longest = PersonName.parse('m' * RulesTable.longestPersonName)!;
+      begin(rules: _rules(resultRoom: _longestResult));
+      final card = await asking.asked();
+      asking
+        ..rulesBecome(_rules(asks: Person(longest)))
+        ..press(card.secrets.approve, from: _longestNamesAccount);
+      await asking.cardEnd();
+      expect(
+        await change(card.card),
+        changesItToSay('Approved by M${longest.value.substring(1)}'),
+      );
+    });
+
+    test('keeps that layout after a restart, though newer rules were logged '
+        'before the card was allowed', () async {
+      begin();
+      final denied = asking.propose(_changeA, _first);
+      expect(await asking.decisionOn(denied), _waitsOnHart);
+      final card = asking.proposeCard(denied);
+      asking.logRules(_rules(cards: false)); // before the service reads either
+      final secrets = switch (await asking.decisionOn(card)) {
+        AllowedPost(granted: ApprovalCardGrant(:final cardSecrets)) =>
+          cardSecrets,
+        final other => fail('no card: $other'),
+      };
+      final kinds = [
+        for (final e in asking.logbook.entries)
+          if (e.kind == FlightDirectorDecisionOnAction.kind) 'decision' else '',
+      ];
+      expect(kinds.last, 'decision', reason: 'the rules are logged first');
+      asking.cardPosted(card);
+      await asking.restart();
+      await asking.allRead();
+      asking.press(secrets.refuse, button: CardButton.refuse);
+      asking.clock.advance(_allowedFor + _answerWithin);
+      asking.clock.advance(const Duration(seconds: 1));
+      await asking.cardEnd();
+      expect(await change(card), isA<AllowedPost>());
+    });
+
+    test('is not changed while no rules are in force', () async {
+      begin();
+      final card = await asking.asked();
+      asking.press(card.secrets.approve);
+      await asking.cardEnd();
+      asking.noRulesInForce();
+      expect(
+        await change(card.card),
+        isA<Deny>().having((d) => d.reason, 'reason', isA<NoRulesEntry>()),
+      );
+    });
+
     test('is not changed while it is open', () async {
       begin();
       final card = await asking.asked();
@@ -1143,7 +1219,7 @@ void main() {
       begin();
       final denied = asking.propose(_changeA, _first);
       expect(await asking.decisionOn(denied), _waitsOnHart);
-      asking.rulesBecome(_rules(resultRoom: 'Approved by Har'.length));
+      asking.rulesBecome(_rules(resultRoom: _longestResult - 1));
       expect(
         await asking.decisionOn(asking.proposeCard(denied)),
         _deniedSaying('an answer would not fit'),
@@ -1186,26 +1262,23 @@ void main() {
     });
 
     test('an answer would not fit on the card afterwards', () async {
-      begin(rules: _rules(resultRoom: 'Approved by Har'.length));
+      begin(rules: _rules(resultRoom: _longestResult - 1));
       expect(
         await asking.decide(_changeA, _first),
         _deniedSaying('an answer would not fit'),
       );
     });
 
-    test("one of the people's names would not fit, though another's "
-        'would', () async {
-      final maryAnn = PersonName.parse('mary-ann')!;
-      begin(
-        rules: _rules(
-          asks: AnyOfPeople.of([_hart, maryAnn]),
-          resultRoom: 'Approved by Hart'.length,
-        ),
-      );
+    test("the changed card would not fit with its message's id in "
+        'it', () async {
+      // One byte short of room for the longest id, then just enough.
+      begin(rules: _rules(mostBytes: 590));
       expect(
         await asking.decide(_changeA, _first),
-        _deniedSaying('an answer would not fit'),
+        _deniedSaying('too long to show whole'),
       );
+      begin(rules: _rules(mostBytes: 591));
+      expect(await asking.decide(_changeA, _first), _waitsOnHart);
     });
 
     test("the conversation's id could not go in the address that changes a "

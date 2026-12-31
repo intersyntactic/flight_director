@@ -41,7 +41,7 @@ dependency_overrides:
   is_flight_rules:
     git:
       url: https://github.com/intersyntactic/flight_rules
-      ref: 854854d97e6a2266c398dd3454b89c6dfd7d9ad6
+      ref: 9585770b64672e78945eabb86c411c68617931bd
   is_tool_call_handler:
     git:
       url: https://github.com/intersyntactic/tool_call_handler

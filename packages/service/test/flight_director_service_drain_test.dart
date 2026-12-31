@@ -231,8 +231,9 @@ void main() {
       writeRefusal: entryWriter.writeRefusal,
       writeLogbookEntry: entryWriter.writeLogbookEntry,
       writeDrawingRequest: entryWriter.writeDrawingRequest,
-      onApprovalCard: (_) => null,
+      onApprovalCard: (_, {under}) => null,
       personWhoMayOkay: (_, _) => null,
+      rulesInForce: () => true,
       writeApprovalCardClosed: (_) =>
           throw StateError('no card is posted here'),
       writeLiveTextPermission: entryWriter.writeLiveTextPermission,
@@ -313,8 +314,9 @@ void main() {
       writeRefusal: writer.writeRefusal,
       writeLogbookEntry: writer.writeLogbookEntry,
       writeDrawingRequest: writer.writeDrawingRequest,
-      onApprovalCard: (_) => null,
+      onApprovalCard: (_, {under}) => null,
       personWhoMayOkay: (_, _) => null,
+      rulesInForce: () => true,
       writeApprovalCardClosed: (_) =>
           throw StateError('no card is posted here'),
       writeLiveTextPermission: writer.writeLiveTextPermission,
@@ -370,8 +372,9 @@ void main() {
       writeRefusal: writer.writeRefusal,
       writeLogbookEntry: writer.writeLogbookEntry,
       writeDrawingRequest: writer.writeDrawingRequest,
-      onApprovalCard: (_) => null,
+      onApprovalCard: (_, {under}) => null,
       personWhoMayOkay: (_, _) => null,
+      rulesInForce: () => true,
       writeApprovalCardClosed: (_) =>
           throw StateError('no card is posted here'),
       writeLiveTextPermission: writer.writeLiveTextPermission,
