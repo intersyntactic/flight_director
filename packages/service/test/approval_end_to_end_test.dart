@@ -402,6 +402,7 @@ final class _Asking {
   final said = <String>[];
   final bool drawsPosts;
   final _rulesFrom = <TrajectoryId, RulesVersion>{};
+  var _rulesRead = 0;
   late final TrajectoryId trajectory;
   late final MissionId mission;
   late ObjectId _head;
@@ -440,6 +441,7 @@ final class _Asking {
       onTrajectoryStarted: (trajectory, at, makeup, admission) {
         if (_rulesFrom[trajectory] case final rules?) {
           grants.noteRulesVersion(rules);
+          _rulesRead++;
         }
         grants.noteTrajectoryStart(
           trajectory,
@@ -477,6 +479,16 @@ final class _Asking {
     );
     _rulesFrom[started.trajectory] = to;
     logbook.keep(started.entry);
+  }
+
+  /// Waits until the service has read everything in the logbook.
+  Future<void> allRead() async {
+    final before = _rulesRead;
+    logRules(rules);
+    await _eventually(
+      'the last entry read',
+      () => _rulesRead > before ? _rulesRead : null,
+    );
   }
 
   void programDriverServes() => _grants!.noteProgramDriverServing(
@@ -837,6 +849,14 @@ void main() {
     expect(await asking.decide(_changeA, _again(1)), _waitsOnHart);
     expect(asking.cardEnds, isEmpty);
     asking.clock.advance(const Duration(minutes: 1, seconds: 1));
+    expect((await asking.cardEnd()).how, isA<ClosedByTimeout>());
+  });
+
+  test('a posted card times out though nothing else happens', () async {
+    begin();
+    await asking.asked();
+    await asking.allRead();
+    asking.clock.advance(_answerWithin + const Duration(seconds: 1));
     expect((await asking.cardEnd()).how, isA<ClosedByTimeout>());
   });
 
