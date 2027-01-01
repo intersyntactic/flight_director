@@ -264,8 +264,8 @@ packages:
     dependency: "direct overridden"
     description:
       path: "."
-      ref: "9585770b64672e78945eabb86c411c68617931bd"
-      resolved-ref: "9585770b64672e78945eabb86c411c68617931bd"
+      ref: fcb7f82ad92fafd4d5349d3cee846a31f778b37e
+      resolved-ref: fcb7f82ad92fafd4d5349d3cee846a31f778b37e
       url: "https://github.com/intersyntactic/flight_rules"
     source: git
     version: "0.34.0"
