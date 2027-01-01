@@ -234,7 +234,7 @@ void main() {
   });
 
   test('a card that was never posted asks nobody', () {
-    cards.notPosted(_card);
+    cards.notPosted(_card, mayShowInPart: false);
     expect(outcome(), isA<NobodyAsked>());
     expect(answer(press()), isNull);
   });

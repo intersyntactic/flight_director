@@ -130,8 +130,13 @@ final class Approvals {
             );
           }
         }
-      case Deny() ||
-          AllowedPost() ||
+      case Deny():
+        if (proposal.action case PostApprovalCardAction(
+          :final deniedProposal,
+        )) {
+          on.cards.noCardAbout(deniedProposal, mayShowInPart: false);
+        }
+      case AllowedPost() ||
           AllowedRead() ||
           AllowedReadBytes() ||
           AllowedWrite() ||
@@ -427,13 +432,28 @@ final class Approvals {
     ].join(' '),
   )!; // a person's name is letters, digits and hyphens
 
+  /// [proposal] ended. A card that did without a decision this service can
+  /// read, as when deciding it failed, asks nobody. Some of it may show when
+  /// [mayShowInPart].
+  void ended(EntryId proposal, {required bool mayShowInPart}) {
+    for (final on in _on.values) {
+      if (on.undecided.remove(proposal) case final ended?) {
+        if (ended.action case PostApprovalCardAction(:final deniedProposal)) {
+          on.cards.noCardAbout(deniedProposal, mayShowInPart: mayShowInPart);
+        }
+        return;
+      }
+    }
+  }
+
   /// The card proposed as [card] became the message [as], or, when it is
-  /// null, was never posted, as is known at [now]. Returns the presses on it
-  /// that came first.
+  /// null, was not posted whole, as is known at [now]; some of it may then
+  /// show when [mayShowInPart]. Returns the presses on it that came first.
   List<PressOnMessage> cardEnded(
     EntryId card, {
     required TrajectoryId trajectory,
     required PostedMessage? as,
+    required bool mayShowInPart,
     required DateTime now,
   }) {
     final on = _at(trajectory);
@@ -442,7 +462,7 @@ final class Approvals {
       on.changeable[card]?.posted = as;
       return cards.posted(card, as: as.id, now: now);
     }
-    cards.notPosted(card);
+    cards.notPosted(card, mayShowInPart: mayShowInPart);
     return const [];
   }
 
@@ -483,6 +503,11 @@ final class Approvals {
       for (final (:card, :answerBy) in on.cards.open)
         (trajectory: on.trajectory, card: card, answerBy: answerBy),
   ];
+
+  /// What people were told by a card of the one action proposed on
+  /// [trajectory] as each of [proposals].
+  ToldByCard toldByCard(TrajectoryId trajectory, Iterable<EntryId> proposals) =>
+      _on[trajectory]?.cards.toldOf(proposals) ?? ToldByCard.noCard;
 
   /// Nothing more goes out on [trajectory].
   void trajectoryClosed(TrajectoryId trajectory) => _on.remove(trajectory);

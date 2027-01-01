@@ -17,6 +17,7 @@ import 'package:is_conversation_vocabulary/is_conversation_vocabulary.dart';
 import 'package:is_docking_station_entries/is_docking_station_entries.dart'
     show
         OperatorName,
+        SaidOnTrajectory,
         ShownMessageJudgedOnTrajectory,
         TrajectoryClosedByOperator,
         encodeDecision;
@@ -44,7 +45,12 @@ import 'package:is_node_vocabulary/is_node_vocabulary.dart'
 import 'package:is_outcome_vocabulary/is_outcome_vocabulary.dart';
 import 'package:is_program_request_vocabulary/is_program_request_vocabulary.dart';
 import 'package:is_relayed_event_vocabulary/is_relayed_event_vocabulary.dart'
-    show EventKey, ShownMessageJudged;
+    show
+        EventKey,
+        MessageSaid,
+        ShownMessageJudged,
+        WhetherForTheAgent,
+        WhetherSaidByAPerson;
 import 'package:is_trajectory_os_user_vocabulary/is_trajectory_os_user_vocabulary.dart'
     show ProgramDriverUser;
 import 'package:is_web_address_vocabulary/is_web_address_vocabulary.dart'
@@ -170,6 +176,21 @@ Map<String, Object?> _answeredShapeJson({
   },
 };
 
+/// A notice of a refusal, laid out by the service.
+final _noticeShapeJson = <String, Object?>{
+  ..._throughTheWeb(),
+  'notice': {
+    'body': {
+      'object': {
+        'kind': {'fixed': 'notice'},
+        'text': {
+          'sentence': {'escape': <String, Object?>{}, 'maxLength': 400},
+        },
+      },
+    },
+  },
+};
+
 const _postShapeJson = <String, Object?>{
   'platform': 'teams',
   'driver': 'xflow-driver',
@@ -210,6 +231,10 @@ RulesVersion _rules({
   int resultRoom = 200,
   int? mostBytes,
   Map<String, String> escapes = const {},
+  bool posts = true,
+  bool notices = true,
+  RefusalsTold? told,
+  int? mostNotices,
 }) {
   final needsFirst = needsOkay
       ? _okayFrom(asks ?? Person(_hart))
@@ -229,6 +254,7 @@ RulesVersion _rules({
       );
   final cardShape = PostShapeName.parse('card')!;
   final answeredShape = PostShapeName.parse('answered')!;
+  final noticeShape = PostShapeName.parse('notice')!;
   final postShape = PostShapeName.parse('chat')!;
   PostShape shape(Map<String, Object?> json) =>
       PostShape.fromJson(JsonValue.parse(json));
@@ -251,6 +277,7 @@ RulesVersion _rules({
       }),
       postShapes: {
         postShape: shape(_postShapeJson),
+        noticeShape: shape(_noticeShapeJson),
         if (cards) ...{
           cardShape: shape(_cardShapeJson),
           answeredShape: shape(
@@ -262,16 +289,30 @@ RulesVersion _rules({
           ),
         },
       },
+      refusalNotices: {const Anywhere(): ?told},
+      noticeLimits: {
+        const Anywhere(): ?(mostNotices == null
+            ? null
+            : AtMostMessages.of(mostNotices)),
+      },
       rules: [
         changes('things', needsFirst),
         changes('others', _okayFrom(AnyOfPeople.of([_hart, _mel])!)),
-        MayPost.of(
-          name: _row('may-post'),
-          where: const Anywhere(),
-          goesAs: GoesAsAccount(postsAs ?? _account),
-          shape: postShape,
-          needsFirst: needsFirst,
-        )!,
+        if (notices)
+          MayPostRefusalNotice.of(
+            name: _row('may-tell'),
+            where: const Anywhere(),
+            goesAs: GoesAsAccount(_account),
+            shape: noticeShape,
+          )!,
+        if (posts)
+          MayPost.of(
+            name: _row('may-post'),
+            where: const Anywhere(),
+            goesAs: GoesAsAccount(postsAs ?? _account),
+            shape: postShape,
+            needsFirst: needsFirst,
+          )!,
         MayRunProgram(
           name: _row('run-dart'),
           where: const Anywhere(),
@@ -326,6 +367,10 @@ final class _HeldInMemory implements SendsToTheLogbook {
   /// for.
   var cardEndsLost = 0;
 
+  /// What happens just before the logbook keeps the next answer to an entry
+  /// asking for a notice.
+  void Function()? beforeNextNoticeAnswer;
+
   void keep(Entry entry) {
     if (entries.any((e) => e.id == entry.id)) return;
     entries.add(entry);
@@ -343,6 +388,15 @@ final class _HeldInMemory implements SendsToTheLogbook {
     if (kind == ApprovalCardClosed.kind && cardEndsLost > 0) {
       cardEndsLost--;
       throw const LogbookFailed('not reachable');
+    }
+    if (beforeNextNoticeAnswer case final happens?
+        when kind == RefusalNoticeDecision.kind &&
+            FlightDirectorDecisionEntry.readFromHistory(
+              body,
+              modelDrivers: const [],
+            ) is RefusalNoticeDecision) {
+      beforeNextNoticeAnswer = null;
+      happens();
     }
     final entry = logbookEntry(kind, previous, body);
     keep(entry);
@@ -421,7 +475,18 @@ final class _Asking {
       to = conversation == null
           ? teamsPostEndpoint
           : PostEndpoint.of(_teams, {conversationPin: conversation})! {
-    final started = admittedStartingTrajectory(postEndpoint: to);
+    _startTrajectory();
+  }
+
+  void _startTrajectory({bool bot = false, String thread = '1'}) {
+    final started = admittedStartingTrajectory(
+      delivery: 'start ${_starts++}',
+      postEndpoint: to,
+      address: 'teams:19:x;messageid=$thread',
+      byAPerson: bot
+          ? WhetherSaidByAPerson.saidByABot
+          : WhetherSaidByAPerson.saidByAPerson,
+    );
     trajectory = started.trajectory;
     mission = started.mission;
     final assigned = assignedEntry(trajectory, mission);
@@ -431,18 +496,45 @@ final class _Asking {
       ..keep(assigned);
   }
 
+  /// An operator closes the trajectory.
+  void close() {
+    final (kind, body) = encodeDecision(
+      TrajectoryClosedByOperator(
+        trajectory: trajectory,
+        mission: mission,
+        operator: OperatorName.parse('nick')!,
+        reason: 'test',
+      ),
+    );
+    logbook.keep(logbookEntry(kind, null, body));
+  }
+
+  /// The trajectory closes, and a message from a person or [bot] starts
+  /// another, in the same conversation or in another [thread].
+  void startsAfresh({bool bot = false, String thread = '1'}) {
+    close();
+    _startTrajectory(bot: bot, thread: thread);
+  }
+
   final logbook = _HeldInMemory();
   final clock = _MovedByHand();
-  final said = <String>[];
+  final serviceSaid = <String>[];
   final bool drawsPosts;
 
   /// Where the trajectory's posts go.
   final PostEndpoint to;
   final _rulesFrom = <TrajectoryId, RulesVersion>{};
   var _rulesRead = 0;
-  late final TrajectoryId trajectory;
-  late final MissionId mission;
+  late TrajectoryId trajectory;
+  late MissionId mission;
   late ObjectId _head;
+  var _starts = 0;
+
+  /// Whether reading the rules for a notice throws.
+  var noticeRulesThrow = false;
+
+  /// Whether reading the rules for a card throws.
+  var cardRulesThrow = false;
   var _presses = 0;
 
   /// The rules in force from the next [start].
@@ -465,15 +557,21 @@ final class _Asking {
       writeRefusal: writer.writeRefusal,
       writeLogbookEntry: writer.writeLogbookEntry,
       writeDrawingRequest: writer.writeDrawingRequest,
-      onApprovalCard: grants.onApprovalCard,
+      onApprovalCard: (trajectory, {under}) => cardRulesThrow
+          ? throw StateError('the rules broke')
+          : grants.onApprovalCard(trajectory, under: under),
       personWhoMayOkay: grants.personWhoMayOkay,
       rulesInForce: () => grants.rulesInForce,
+      onRefusalNotice: (trajectory) => noticeRulesThrow
+          ? throw StateError('the rules broke')
+          : grants.onRefusalNotice(trajectory),
+      writeRefusalNoticeDecision: writer.writeRefusalNoticeDecision,
       writeApprovalCardClosed: writer.writeApprovalCardClosed,
       writeLiveTextPermission: writer.writeLiveTextPermission,
       writeOutcomeExtending: writer.writeOutcomeExtending,
       writeAllowedCallSettingsChoice: writer.writeAllowedCallSettingsChoice,
       writeRefusedCallSettingsChoice: writer.writeRefusedCallSettingsChoice,
-      say: said.add,
+      say: serviceSaid.add,
       now: () => clock.now,
       startTimer: clock.start,
       onTrajectoryStarted: (trajectory, at, makeup, admission) {
@@ -517,6 +615,7 @@ final class _Asking {
   void logRules(RulesVersion to) {
     final started = admittedStartingTrajectory(
       delivery: 'rules ${_rulesFrom.length}',
+      address: 'teams:19:rules',
     );
     _rulesFrom[started.trajectory] = to;
     logbook.keep(started.entry);
@@ -565,7 +664,7 @@ final class _Asking {
             const Duration(seconds: 5),
             onTimeout: () {
               fail(
-                'never came: $what; the service said:\n${said.join('\n')}\n'
+                'never came: $what; the service said:\n${serviceSaid.join('\n')}\n'
                 'and the logbook holds ${[for (final e in logbook.entries) e.kind.name]}',
               );
             },
@@ -618,8 +717,21 @@ final class _Asking {
       );
 
   /// The driver allowed [proposal] says its action came to [result].
-  void ends(EntryId proposal, Outcome<List<PostedMessage>> result) {
-    final (decision, _) = _decisionOn(proposal)!;
+  void ends(EntryId proposal, Outcome<List<PostedMessage>> result) =>
+      _ends(_decisionOn(proposal)!.$1, proposal, result);
+
+  /// The driver let post the notice [asked] for says it came to [result].
+  void noticeEnds(EntryId asked, Outcome<List<PostedMessage>> result) => _ends(
+    _noticeAnswers.firstWhere((a) => a.$2.asked == asked).$1,
+    asked,
+    result,
+  );
+
+  void _ends(
+    Entry decision,
+    EntryId proposal,
+    Outcome<List<PostedMessage>> result,
+  ) {
     final take = logbookEntry(Kind.take, decision.id, jsonBody('a take body'));
     logbook
       ..keep(take)
@@ -639,6 +751,30 @@ final class _Asking {
           ),
         ),
       );
+  }
+
+  Entry? drawingAsked() => logbook.entries
+      .where((e) => e.kind == DrawingRequest.kindFor(_teams))
+      .firstOrNull;
+
+  /// The connector lays out the one post it was asked to.
+  Future<void> drawn() async {
+    final asked = await _eventually('a drawing request', drawingAsked);
+    logbook.keep(
+      logbookEntry(
+        DrawingRequest.answerKindFor(_teams),
+        asked.id,
+        jsonBody(
+          DrawnPost.of(
+            trajectory: trajectory,
+            drawingRequest: asked.entryId,
+            contents: [
+              MessageContents.fromJson(JsonValue.parse({'text': 'hi there'})),
+            ],
+          )!.toJson(),
+        ),
+      ),
+    );
   }
 
   void cardPosted(EntryId card) =>
@@ -669,6 +805,90 @@ final class _Asking {
           to: on ?? _cardMessage,
           approvalCardSecretSha256: secret.sha256,
           button: button,
+        ),
+      ),
+    );
+    logbook.keep(logbookEntry(kind, null, body));
+  }
+
+  /// The loop asks for a notice about [proposal].
+  EntryId askNotice(EntryId proposal) {
+    final asked = logbookEntry(
+      RefusalNoticeAsked.kind,
+      _head,
+      Uint8List.fromList(RefusalNoticeAsked(proposal).encode()),
+      trajectory: trajectory,
+    );
+    _head = asked.id;
+    logbook.keep(asked);
+    return asked.entryId;
+  }
+
+  Iterable<(Entry, RefusalNoticeDecision)> get _noticeAnswers sync* {
+    for (final entry in logbook.entries) {
+      if (entry.kind != RefusalNoticeDecision.kind) continue;
+      if (FlightDirectorDecisionEntry.readFromHistory(
+            entry.body,
+            modelDrivers: const [],
+          )
+          case final RefusalNoticeDecision decision) {
+        yield (entry, decision);
+      }
+    }
+  }
+
+  Future<(Entry, RefusalNoticeDecision)> noticeAnswer(EntryId asked) =>
+      _eventually(
+        'an answer to ${asked.hex}',
+        () => _noticeAnswers.where((a) => a.$2.asked == asked).firstOrNull,
+      );
+
+  /// What comes of asking for a notice about [proposal], once its outcome is
+  /// in the logbook.
+  Future<RefusalNoticeDecision> notice(EntryId proposal) async {
+    await outcomeOf(proposal);
+    return (await noticeAnswer(askNotice(proposal))).$2;
+  }
+
+  List<Outcome<Object>> outcomesOf(EntryId proposal) => [
+    for (final entry in logbook.entries)
+      if (entry.kind == Kind.outcomeOfProposedAction)
+        if (readOutcomeOfProposedAction(utf8.decode(entry.body))
+            case (:final proposed, :final result) when proposed == proposal)
+          Outcome.fromJson(result, (json) => json),
+  ];
+
+  Future<Outcome<Object>> outcomeOf(EntryId proposal) => _eventually(
+    'the outcome of ${proposal.hex}',
+    () => outcomesOf(proposal).firstOrNull,
+  );
+
+  /// Someone, a person or [bot], says something on the trajectory.
+  void said({bool bot = false}) {
+    final (kind, body) = encodeDecision(
+      SaidOnTrajectory(
+        ObjectId.of(Uint8List.fromList([8, _presses++])),
+        startsTurn: true,
+        by: DecidedBy.rules,
+        trajectory: trajectory,
+        translatedEvent: MessageSaid(
+          addressInExternalSystem: AddressInExternalSystem.parse(
+            'teams:19:x;messageid=1',
+          )!,
+          containingAddress: AddressInExternalSystem.parse('teams:19:x')!,
+          addressedTo: ActorId.parse('teams:t/bot:app')!,
+          postEndpoint: to,
+          key: EventKey.parse('said:$_presses')!,
+          node: UserSaid(
+            author: _hartsAccount,
+            source: SourceMessageId.parse('19:x;messageid=1|$_presses')!,
+            text: ReceivedText.withBadCharactersReplaced('well?'),
+          ),
+          conversationKind: ConversationKind.groupChat,
+          forTheAgent: WhetherForTheAgent.mentionsTheAgent,
+          byAPerson: bot
+              ? WhetherSaidByAPerson.saidByABot
+              : WhetherSaidByAPerson.saidByAPerson,
         ),
       ),
     );
@@ -1475,47 +1695,20 @@ void main() {
   test('a press after the trajectory closed ends nothing', () async {
     begin();
     final card = await asking.asked();
-    final (kind, body) = encodeDecision(
-      TrajectoryClosedByOperator(
-        trajectory: asking.trajectory,
-        mission: asking.mission,
-        operator: OperatorName.parse('nick')!,
-        reason: 'test',
-      ),
-    );
-    asking.logbook.keep(logbookEntry(kind, null, body));
+    asking.close();
     asking.press(card.secrets.approve);
     await Future<void>.delayed(const Duration(milliseconds: 50));
     expect(asking.cardEnds, isEmpty);
   });
 
   group('a post that needs an okay', () {
-    Entry? drawingAsked() => asking.logbook.entries
-        .where((e) => e.kind == DrawingRequest.kindFor(_teams))
-        .firstOrNull;
-
     test('is drawn only once okayed, and names the approval', () async {
       begin();
       final card = await asking.asked(action: _post);
-      expect(drawingAsked(), isNull);
+      expect(asking.drawingAsked(), isNull);
       asking.press(card.secrets.approve);
       final retry = asking.propose(_post, _again(0));
-      final asked = await asking._eventually('a drawing request', drawingAsked);
-      asking.logbook.keep(
-        logbookEntry(
-          DrawingRequest.answerKindFor(_teams),
-          asked.id,
-          jsonBody(
-            DrawnPost.of(
-              trajectory: asking.trajectory,
-              drawingRequest: asked.entryId,
-              contents: [
-                MessageContents.fromJson(JsonValue.parse({'text': 'hi there'})),
-              ],
-            )!.toJson(),
-          ),
-        ),
-      );
+      await asking.drawn();
       expect(
         await asking.decisionOn(retry),
         isA<AllowedPost>().having(
@@ -1538,6 +1731,463 @@ void main() {
         await asking.decide(_post, _again(0)),
         _deniedSaying('no longer what its approval card showed'),
       );
+    });
+  });
+
+  group('a notice', () {
+    const notAllowed =
+        "The agent's reply wasn't sent, because the rules here don't allow it.";
+
+    Matcher tells(String sentence) => isA<RefusalNoticePermission>()
+        .having((n) => n.grant.notice.sentence.value, 'sentence', sentence)
+        .having((n) => n.grant.notice.turn, 'turn', TurnAfterRefusal.ends)
+        .having((n) => n.grant.to, 'to', teamsPostEndpoint)
+        .having((n) => n.by.rule, 'row', _row('may-tell'));
+
+    Matcher tellsNobody(NoNoticeBecause because) =>
+        isA<NoRefusalNotice>().having((n) => n.because, 'because', because);
+
+    /// The [n]th reply, which the rules refuse.
+    EntryId refusedReply([int n = 0]) =>
+        asking.propose(_post, ProposedForThePost.at(n, 0));
+
+    test('tells of a reply the rules refuse', () async {
+      begin(rules: _rules(posts: false));
+      expect(await asking.notice(refusedReply()), tells(notAllowed));
+    });
+
+    test('tells of a model call that brought back no answer', () async {
+      begin();
+      final call = asking.propose(
+        AskTheModelAction(
+          ModelRequestEntryId(request: fakeEntryId(Uint8List.fromList([3]))),
+        ),
+        ProposedForTheModelCall.at(1),
+      );
+      expect(
+        await asking.notice(call),
+        tells(
+          "The agent couldn't answer, because something went wrong on our "
+          'side.',
+        ),
+      );
+    });
+
+    test('goes out where the replies themselves need an okay nobody can be '
+        'asked for', () async {
+      begin(rules: _rules(cards: false));
+      expect(
+        await asking.notice(refusedReply()),
+        tells("The agent's reply couldn't be sent."),
+      );
+    });
+
+    group('about a reply that needs an okay', () {
+      const requestNotPosted =
+          "The agent's reply wasn't sent, because it needs someone's "
+          "approval, and the request for that couldn't be posted.";
+
+      late ({EntryId denied, EntryId card, ApprovalCardSecrets secrets}) card;
+
+      Future<void> askedToOkay({bool posted = true}) async {
+        begin();
+        card = await asking.asked(action: _post, posted: posted);
+      }
+
+      test('says so when its card was not posted', () async {
+        await askedToOkay(posted: false);
+        asking.ends(card.card, const NothingRan('Teams was down'));
+        expect(await asking.notice(card.denied), tells(requestNotPosted));
+      });
+
+      test('says so when its card was refused', () async {
+        begin();
+        final denied = asking.propose(_post, _first);
+        expect(await asking.decisionOn(denied), _waitsOnHart);
+        await asking.outcomeOf(asking.proposeCard(denied, why: 'x' * 201));
+        expect(await asking.notice(denied), tells(requestNotPosted));
+      });
+
+      for (final restarted in [false, true]) {
+        final after = restarted ? ', after a restart' : '';
+
+        test('does not say that a card which may show was not '
+            'posted$after', () async {
+          await askedToOkay(posted: false);
+          asking.ends(
+            card.card,
+            const StoppedPartway(done: null, why: 'the line dropped'),
+          );
+          if (restarted) await asking.restart();
+          expect(
+            await asking.notice(card.denied),
+            tells("The agent's reply couldn't be sent."),
+          );
+        });
+
+        test('says so when deciding its card failed$after', () async {
+          begin();
+          final denied = asking.propose(_post, _first);
+          expect(await asking.decisionOn(denied), _waitsOnHart);
+          asking.cardRulesThrow = true;
+          await asking.outcomeOf(asking.proposeCard(denied));
+          asking.cardRulesThrow = false;
+          if (restarted) await asking.restart();
+          expect(await asking.notice(denied), tells(requestNotPosted));
+        });
+      }
+
+      test('waits until its card is asked for', () async {
+        begin();
+        final denied = asking.propose(_post, _first);
+        expect(
+          await asking.notice(denied),
+          tellsNobody(NoNoticeBecause.nothingToTell),
+        );
+      });
+
+      for (final restarted in [false, true]) {
+        final after = restarted ? ', after a restart' : '';
+
+        test('never goes out once it was approved and sent$after', () async {
+          await askedToOkay();
+          asking.press(card.secrets.approve);
+          await asking.cardEnd();
+          final nothing = tellsNobody(NoNoticeBecause.nothingToTell);
+          expect(await asking.notice(card.denied), nothing);
+          final retry = asking.propose(_post, _again(0));
+          await asking.drawn();
+          expect(await asking.decisionOn(retry), isA<AllowedPost>());
+          // Its driver may be sending it now.
+          expect(await asking.notice(card.denied), nothing);
+          asking.ends(
+            retry,
+            Ran([PostedMessage.answering(asking.to, _cardMessage)]),
+          );
+          if (restarted) await asking.restart();
+          expect(await asking.notice(card.denied), nothing);
+          expect(await asking.notice(retry), nothing);
+        });
+
+        test('goes out once for all its proposals$after', () async {
+          await askedToOkay();
+          asking.press(card.secrets.approve);
+          await asking.cardEnd();
+          asking.rulesBecome(_rules(posts: false));
+          final retry = asking.propose(_post, _again(0));
+          expect(await asking.notice(retry), tells(notAllowed));
+          if (restarted) await asking.restart();
+          final again = tellsNobody(NoNoticeBecause.alreadyTold);
+          expect(await asking.notice(card.denied), again);
+          expect(await asking.notice(retry), again);
+        });
+
+        test(
+          'once out, lets neither it nor a card about it go$after',
+          () async {
+            await askedToOkay(posted: false);
+            asking.ends(card.card, const NothingRan('Teams was down'));
+            expect(await asking.notice(card.denied), tells(requestNotPosted));
+            if (restarted) await asking.restart();
+            final told = _deniedSaying('people here were told');
+            expect(
+              await asking.decisionOn(
+                asking.proposeCard(card.denied, why: 'again'),
+              ),
+              told,
+            );
+            asking.rulesBecome(_rules(needsOkay: false));
+            expect(await asking.decide(_post, _again(0)), told);
+          },
+        );
+      }
+
+      test('says why its latest proposal was refused, whichever is asked '
+          'about', () async {
+        await askedToOkay();
+        asking.press(card.secrets.approve);
+        await asking.cardEnd();
+        asking.rulesBecome(_rules(posts: false));
+        await asking.outcomeOf(asking.propose(_post, _again(0)));
+        expect(await asking.notice(card.denied), tells(notAllowed));
+      });
+
+      test('is left to its card while that is open', () async {
+        await askedToOkay();
+        expect(
+          await asking.notice(card.denied),
+          tellsNobody(NoNoticeBecause.shownAnotherWay),
+        );
+      });
+
+      test('is left to its card once someone refused it', () async {
+        await askedToOkay();
+        asking.press(card.secrets.refuse, button: CardButton.refuse);
+        await asking.cardEnd();
+        expect(
+          await asking.notice(asking.propose(_post, _again(0))),
+          tellsNobody(NoNoticeBecause.shownAnotherWay),
+        );
+      });
+
+      test('is left to its card once that timed out', () async {
+        await askedToOkay();
+        await asking.allRead();
+        asking.clock.advance(_answerWithin + const Duration(seconds: 1));
+        await asking.cardEnd();
+        expect(
+          await asking.notice(asking.propose(_post, _again(0))),
+          tellsNobody(NoNoticeBecause.shownAnotherWay),
+        );
+      });
+
+      test('tells of one approved and then refused', () async {
+        await askedToOkay();
+        asking.press(card.secrets.approve);
+        await asking.cardEnd();
+        asking.rulesBecome(_rules(posts: false));
+        expect(
+          await asking.notice(asking.propose(_post, _again(0))),
+          tells(notAllowed),
+        );
+      });
+    });
+
+    group('tells nobody', () {
+      test('of an action that is no reply', () async {
+        begin(rules: _rules(cards: false));
+        expect(
+          await asking.notice(asking.propose(_changeA, _first)),
+          tellsNobody(NoNoticeBecause.nothingToTell),
+        );
+      });
+
+      test('of a proposal that has not ended, or is not here', () async {
+        begin();
+        final asked = asking.askNotice(fakeEntryId(Uint8List.fromList([5])));
+        expect(
+          (await asking.noticeAnswer(asked)).$2,
+          tellsNobody(NoNoticeBecause.nothingToTell),
+        );
+      });
+
+      test('a second time about one reply', () async {
+        begin(rules: _rules(posts: false));
+        final reply = refusedReply();
+        expect(await asking.notice(reply), tells(notAllowed));
+        expect(
+          await asking.notice(reply),
+          tellsNobody(NoNoticeBecause.alreadyTold),
+        );
+        await asking.restart();
+        expect(
+          await asking.notice(reply),
+          tellsNobody(NoNoticeBecause.alreadyTold),
+        );
+      });
+
+      test('where the setting says nothing', () async {
+        begin(rules: _rules(posts: false, told: RefusalsTold.nothing));
+        expect(
+          await asking.notice(refusedReply()),
+          tellsNobody(NoNoticeBecause.notToldHere),
+        );
+      });
+
+      test('where no row lets a notice in, or no rules are in force', () async {
+        begin(rules: _rules(posts: false, notices: false));
+        expect(
+          await asking.notice(refusedReply()),
+          tellsNobody(NoNoticeBecause.noRow),
+        );
+        asking.noRulesInForce();
+        expect(
+          await asking.notice(refusedReply(1)),
+          tellsNobody(NoNoticeBecause.noRow),
+        );
+      });
+    });
+
+    test('stops at the limit until a person writes, and a bot does not '
+        'count', () async {
+      begin(rules: _rules(posts: false, mostNotices: 2));
+      expect(await asking.notice(refusedReply()), tells(notAllowed));
+      expect(await asking.notice(refusedReply(1)), tells(notAllowed));
+      final atLimit = tellsNobody(NoNoticeBecause.limitReached);
+      expect(await asking.notice(refusedReply(2)), atLimit);
+      asking.said(bot: true);
+      expect(await asking.notice(refusedReply(3)), atLimit);
+      await asking.restart();
+      expect(await asking.notice(refusedReply(4)), atLimit);
+      asking.said();
+      expect(await asking.notice(refusedReply(5)), tells(notAllowed));
+    });
+
+    final limitReached = tellsNobody(NoNoticeBecause.limitReached);
+
+    for (final restarted in [false, true]) {
+      final after = restarted ? ', after a restart' : '';
+
+      test('counts after a message that came before it in the '
+          'logbook$after', () async {
+        begin(rules: _rules(posts: false, mostNotices: 1));
+        asking.logbook.beforeNextNoticeAnswer = asking.said;
+        expect(await asking.notice(refusedReply()), tells(notAllowed));
+        if (restarted) await asking.restart();
+        expect(await asking.notice(refusedReply(1)), limitReached);
+      });
+
+      for (final (how, result) in <(String, Outcome<List<PostedMessage>>)>[
+        ('its driver posted none of', const NothingRan('Teams was down')),
+        ('its driver posted as no message', const Ran(<PostedMessage>[])),
+      ]) {
+        test('$how neither counts nor tells of its reply$after', () async {
+          begin(rules: _rules(posts: false, mostNotices: 1));
+          final reply = refusedReply();
+          await asking.outcomeOf(reply);
+          final asked = asking.askNotice(reply);
+          expect((await asking.noticeAnswer(asked)).$2, tells(notAllowed));
+          asking.noticeEnds(asked, result);
+          if (restarted) await asking.restart();
+          expect(await asking.notice(reply), tells(notAllowed));
+          expect(await asking.notice(refusedReply(1)), limitReached);
+        });
+      }
+
+      test('nobody took in time neither counts nor tells of its '
+          'reply$after', () async {
+        begin(rules: _rules(posts: false, mostNotices: 1));
+        final reply = refusedReply();
+        await asking.outcomeOf(reply);
+        final asked = asking.askNotice(reply);
+        await asking.noticeAnswer(asked);
+        await asking.allRead();
+        asking.clock.advance(_allowedFor + const Duration(seconds: 1));
+        await asking.outcomeOf(asked);
+        if (restarted) await asking.restart();
+        expect(await asking.notice(reply), tells(notAllowed));
+      });
+
+      test('that may have been posted in part counts$after', () async {
+        begin(rules: _rules(posts: false, mostNotices: 1));
+        final reply = refusedReply();
+        await asking.outcomeOf(reply);
+        final asked = asking.askNotice(reply);
+        await asking.noticeAnswer(asked);
+        asking.noticeEnds(
+          asked,
+          const StoppedPartway(done: null, why: 'the line dropped'),
+        );
+        if (restarted) await asking.restart();
+        expect(
+          await asking.notice(reply),
+          tellsNobody(NoNoticeBecause.alreadyTold),
+        );
+        expect(await asking.notice(refusedReply(1)), limitReached);
+      });
+
+      test('counts in its conversation until a person writes, whatever '
+          'trajectory they start$after', () async {
+        begin(rules: _rules(posts: false, mostNotices: 1));
+        Future<void> expectNext(Matcher answer) async {
+          if (restarted) await asking.restart();
+          expect(await asking.notice(refusedReply()), answer);
+        }
+
+        await expectNext(tells(notAllowed));
+        asking.startsAfresh(bot: true);
+        await expectNext(limitReached);
+        asking.startsAfresh(bot: true, thread: '2');
+        await expectNext(tells(notAllowed));
+        asking.startsAfresh(bot: true);
+        await expectNext(limitReached);
+        asking.startsAfresh();
+        await expectNext(tells(notAllowed));
+      });
+    }
+
+    test('counts before its permission is read back', () async {
+      begin(rules: _rules(posts: false, mostNotices: 1));
+      final replies = [refusedReply(), refusedReply(1)];
+      for (final reply in replies) {
+        await asking.outcomeOf(reply);
+      }
+      await asking.stop();
+      final [first, second] = [for (final r in replies) asking.askNotice(r)];
+      asking.start();
+      expect((await asking.noticeAnswer(first)).$2, tells(notAllowed));
+      expect((await asking.noticeAnswer(second)).$2, limitReached);
+    });
+
+    test('whose answer throws is answered with none, and the service goes '
+        'on', () async {
+      begin(rules: _rules(posts: false));
+      asking.noticeRulesThrow = true;
+      expect(
+        await asking.notice(refusedReply()),
+        tellsNobody(NoNoticeBecause.decidingFailed),
+      );
+      asking.noticeRulesThrow = false;
+      expect(await asking.notice(refusedReply(1)), tells(notAllowed));
+    });
+
+    test('asked for while the service was down is answered once, and not '
+        'again', () async {
+      begin(rules: _rules(posts: false));
+      final reply = refusedReply();
+      await asking.outcomeOf(reply);
+      await asking.stop();
+      final asked = asking.askNotice(reply);
+      asking.start();
+      expect((await asking.noticeAnswer(asked)).$2, tells(notAllowed));
+      asking.clock.advance(const Duration(seconds: 1));
+      await asking.restart();
+      await asking.allRead();
+      expect(asking._noticeAnswers, hasLength(1));
+    });
+
+    for (final restarted in [false, true]) {
+      test('nobody takes in time is answered as expired, by the entry that '
+          'asked${restarted ? ', after a restart' : ''}', () async {
+        begin(rules: _rules(posts: false));
+        final reply = refusedReply();
+        await asking.outcomeOf(reply);
+        final asked = asking.askNotice(reply);
+        await asking.noticeAnswer(asked);
+        if (restarted) await asking.restart();
+        await asking.allRead();
+        asking.clock.advance(_allowedFor - const Duration(seconds: 1));
+        await asking.allRead();
+        expect(asking.outcomesOf(asked), isEmpty);
+        asking.clock.advance(const Duration(seconds: 2));
+        expect(await asking.outcomeOf(asked), isA<NothingRan>());
+      });
+    }
+
+    test('its driver took is left to that driver', () async {
+      begin(rules: _rules(posts: false));
+      final reply = refusedReply();
+      await asking.outcomeOf(reply);
+      final asked = asking.askNotice(reply);
+      final (permission, _) = await asking.noticeAnswer(asked);
+      asking.logbook.keep(
+        logbookEntry(Kind.take, permission.id, jsonBody('a take body')),
+      );
+      await asking.allRead();
+      asking.clock.advance(_allowedFor + const Duration(seconds: 1));
+      await asking.allRead();
+      expect(asking.outcomesOf(asked), isEmpty);
+    });
+
+    test('nobody is given needs no outcome, after a restart either', () async {
+      begin(rules: _rules(posts: false, told: RefusalsTold.nothing));
+      final reply = refusedReply();
+      await asking.outcomeOf(reply);
+      final asked = asking.askNotice(reply);
+      await asking.noticeAnswer(asked);
+      await asking.restart();
+      await asking.allRead();
+      expect(asking.outcomesOf(asked), isEmpty);
     });
   });
 }

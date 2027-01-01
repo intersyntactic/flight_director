@@ -145,6 +145,7 @@ admittedStartingTrajectory({
   JsonObject? makeup,
   PostEndpoint? postEndpoint,
   String address = 'teams:19:x;messageid=1',
+  WhetherSaidByAPerson byAPerson = WhetherSaidByAPerson.saidByAPerson,
 }) {
   final event = ObjectId.of(utf8.encode(delivery));
   final (kind, body) = encodeDecision(
@@ -164,7 +165,7 @@ admittedStartingTrajectory({
         ),
         conversationKind: ConversationKind.groupChat,
         forTheAgent: WhetherForTheAgent.mentionsTheAgent,
-        byAPerson: WhetherSaidByAPerson.saidByAPerson,
+        byAPerson: byAPerson,
       ),
       mission: const StartsMission(),
       trajectoryMakeup: makeup ?? makeupJson(),

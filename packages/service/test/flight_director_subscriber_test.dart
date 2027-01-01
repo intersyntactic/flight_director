@@ -446,6 +446,9 @@ Future<void> _runService(
     onApprovalCard: (_, {under}) => null,
     personWhoMayOkay: (_, _) => null,
     rulesInForce: () => true,
+    onRefusalNotice: (_) => null,
+    writeRefusalNoticeDecision: (_) =>
+        throw StateError('no notice is asked for'),
     writeApprovalCardClosed: (_) => throw StateError('no card is posted here'),
     writeLiveTextPermission: writer.writeLiveTextPermission,
     writeOutcomeExtending: writer.writeOutcomeExtending,

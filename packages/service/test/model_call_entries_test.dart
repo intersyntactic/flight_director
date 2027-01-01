@@ -91,6 +91,9 @@ Future<List<Uint8List>> _decisionsOver(
     onApprovalCard: (_, {under}) => null,
     personWhoMayOkay: (_, _) => null,
     rulesInForce: () => true,
+    onRefusalNotice: (_) => null,
+    writeRefusalNoticeDecision: (_) =>
+        throw StateError('no notice is asked for'),
     writeApprovalCardClosed: (_) => throw StateError('no card is posted here'),
     writeLiveTextPermission: writer.writeLiveTextPermission,
     writeOutcomeExtending: writer.writeOutcomeExtending,
@@ -184,6 +187,7 @@ _decidedWithRequestOn({required bool onItsOwnTrajectory}) async {
       entries: [...backlog, proposal],
     ),
     LiveTextPermission() ||
+    RefusalNoticeDecision() ||
     FlightDirectorRefusalOfUndecidedEntry() => fail('not a decision'),
   };
 }

@@ -99,6 +99,9 @@ Future<FlightDirectorRefusalOfUndecidedEntry> _refusalWhenDecisionIsRefused(
     onApprovalCard: (_, {under}) => null,
     personWhoMayOkay: (_, _) => null,
     rulesInForce: () => true,
+    onRefusalNotice: (_) => null,
+    writeRefusalNoticeDecision: (_) =>
+        throw StateError('no notice is asked for'),
     writeApprovalCardClosed: (_) => throw StateError('no card is posted here'),
     writeLiveTextPermission: (_) => throw StateError('no call streams here'),
     writeOutcomeExtending: ({
@@ -207,6 +210,9 @@ void main() {
       onApprovalCard: (_, {under}) => null,
       personWhoMayOkay: (_, _) => null,
       rulesInForce: () => true,
+      onRefusalNotice: (_) => null,
+      writeRefusalNoticeDecision: (_) =>
+          throw StateError('no notice is asked for'),
       writeApprovalCardClosed: (_) =>
           throw StateError('no card is posted here'),
       writeLiveTextPermission: (_) => throw StateError('no call streams here'),

@@ -38,6 +38,16 @@
   `drawing-request.<platform>` and `answer-to-drawing-request.<platform>`;
   the answer is conversation's `AnswerToDrawingRequest`, extending the
   request.
+- **Breaking:** `RefusalNoticeDecision`, two more cases of
+  `FlightDirectorDecisionEntry`, answers an entry that asks for a conversation
+  to be told something was refused. A `RefusalNoticePermission` lets one
+  driver post one notice, in our own words; the driver reads it with
+  `RefusalNoticePermission.readForDriver`, sends it as it sends a post, and
+  names the asking entry in its outcome.
+  `FlightDirectorDecisionOnAction.readForDriver` answers `NotForThisDriver`
+  for one, where an older version throws, so every sending program moves to
+  this version before one is written. A `NoRefusalNotice` says why the
+  conversation is told nothing.
 - `ApprovalCardClosed` records how an approval card ended: approved or
   refused by a person the row names, or timed out. Its id is the approval an
   `AllowedByPerson` names. A press that doesn't count has no entry.
