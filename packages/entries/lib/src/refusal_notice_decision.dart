@@ -201,7 +201,10 @@ enum NoNoticeBecause {
   noRow('no row lets a notice in here'),
 
   /// The row's layout can't hold it.
-  doesNotFit("its layout can't hold it");
+  doesNotFit("its layout can't hold it"),
+
+  /// The flight director failed while working out the answer.
+  decidingFailed('the flight director failed while deciding it');
 
   const NoNoticeBecause(this.why);
 

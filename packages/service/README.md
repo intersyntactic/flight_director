@@ -82,8 +82,11 @@ before both is held until they do, or refused once the trajectory closes.
   a driver to post one of its own fixed sentences
   ([`refusal_sentences.dart`](lib/src/refusal_sentences.dart)), or with why
   nobody is told: the rules' setting or limit for that place, no row, or an
-  approval card that says it already. Each reply has one notice at most, and
-  nothing waits on the answer.
+  approval card that says it already. A reply has one notice at most, however
+  often it is proposed, and once people are told it wasn't sent, neither it nor
+  a card about it is let out. The limit counts by conversation, from a person's
+  last message there, and leaves out a notice that was never posted. Nothing
+  waits on the answer.
 - A **call-settings choice** is judged against the newest rules version,
   for the trajectory its event was admitted onto (named by the event's
   own entry).

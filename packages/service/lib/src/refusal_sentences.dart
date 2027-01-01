@@ -10,12 +10,12 @@ import 'package:is_flight_rules/is_flight_rules.dart';
 /// The notice that the agent's reply wasn't sent, denied for [why], or null
 /// when it was allowed and still wasn't sent. No notice at all when a person
 /// refused it, which its approval card says. One waiting on a person has a
-/// notice when no card asks them.
+/// notice only when the card to ask them wasn't posted.
 RefusalNotice? noticeOfReplyNotSent(DenialReason? why) => switch (why) {
   RefusedByPerson() => null,
   WaitsOnPerson() => _ends(
     "The agent's reply wasn't sent, because it needs someone's approval, and "
-    "that can't be asked for here.",
+    "the request for that couldn't be posted.",
   ),
   NoRowCovers() || GrantWithdrawn() => _ends(
     "The agent's reply wasn't sent, because the rules here don't allow it.",

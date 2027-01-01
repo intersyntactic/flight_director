@@ -12,9 +12,15 @@ import 'package:checked_json/checked_json.dart' show JsonValue;
 import 'package:is_action_vocabulary/is_action_vocabulary.dart'
     show Action, AskTheModelAction, PostAction;
 import 'package:is_agent_loop_entries/is_agent_loop_entries.dart'
-    show PlaceInTrajectory;
+    show PlaceInTrajectory, ProposedAgainAfterVerdict;
 import 'package:is_conversation_vocabulary/is_conversation_vocabulary.dart'
-    show NoticeGrant, NoticeShape, RefusalNotice;
+    show
+        AddressInExternalSystem,
+        NoticeGrant,
+        NoticeShape,
+        PostedMessage,
+        RefusalNotice,
+        decodePostedMessage;
 import 'package:is_flight_director_entries/is_flight_director_entries.dart';
 import 'package:is_flight_rules/is_flight_rules.dart';
 import 'package:is_model_vocabulary/is_model_vocabulary.dart' show ModelOutput;
@@ -22,6 +28,7 @@ import 'package:is_node_vocabulary/is_node_vocabulary.dart'
     show EntryId, TrajectoryId;
 import 'package:is_outcome_vocabulary/is_outcome_vocabulary.dart';
 
+import 'approval_cards.dart' show ToldByCard;
 import 'refusal_sentences.dart';
 
 /// What the rules in force say of notices in one conversation: which refusals
@@ -34,29 +41,42 @@ typedef NoticeRules = ({
 });
 
 final class RefusalNotices {
-  RefusalNotices({required this.rulesFor, required this.cardSpeaksFor});
+  RefusalNotices({
+    required this.rulesFor,
+    required this.conversationOf,
+    required this.toldByCard,
+  });
 
   /// The rules in force for the trajectory's conversation; null when there
   /// are none.
   final NoticeRules? Function(TrajectoryId trajectory) rulesFor;
 
-  /// Whether an approval card tells people what became of the post proposed as
-  /// `proposal`, at `place`.
-  final bool Function(
+  /// The conversation the trajectory is in; null when its start wasn't read.
+  final AddressInExternalSystem? Function(TrajectoryId trajectory)
+  conversationOf;
+
+  /// What people were told by an approval card of the one post proposed as
+  /// each of `proposals`.
+  final ToldByCard Function(
     TrajectoryId trajectory,
-    EntryId proposal,
-    PlaceInTrajectory place,
+    Iterable<EntryId> proposals,
   )
-  cardSpeaksFor;
+  toldByCard;
 
   final _on = <TrajectoryId, _OnTrajectory>{};
   final _answered = <EntryId>{};
 
   /// What each entry asking for a notice is about.
-  final _askedAbout = <EntryId, _Proposal>{};
+  final _askedAbout = <EntryId, _ReplyOrModelCall>{};
 
-  _OnTrajectory _at(TrajectoryId trajectory) =>
-      _on.putIfAbsent(trajectory, _OnTrajectory.new);
+  /// The notices allowed in each conversation since a person last wrote
+  /// there, by the entry that asked, without those that were never posted.
+  final _sinceAPersonWrote = <AddressInExternalSystem, Set<EntryId>>{};
+
+  /// The conversation of each notice allowed and not yet read back. A
+  /// person's message read before it is, is before it in the logbook, so
+  /// doesn't take it off the count.
+  final _notReadBack = <EntryId, AddressInExternalSystem>{};
 
   /// The loop proposed [action] as [proposal], at [place]. Only a reply and a
   /// model call can have a notice.
@@ -66,36 +86,49 @@ final class RefusalNotices {
     required PlaceInTrajectory place,
     required Action<Object> action,
   }) {
-    if (action is PostAction || action is AskTheModelAction) {
-      _at(trajectory).proposals[proposal] = _Proposal(
-        place,
-        isReply: action is PostAction,
-      );
-    }
+    final isReply = action is PostAction;
+    if (!isReply && action is! AskTheModelAction) return;
+    final on = _on.putIfAbsent(trajectory, _OnTrajectory.new);
+    final first = place is ProposedAgainAfterVerdict ? place.first : place;
+    on.of[proposal] = on.at.putIfAbsent(
+      (first: first, isReply: isReply),
+      () => _ReplyOrModelCall(isReply: isReply),
+    )..proposals[proposal] = _Proposal();
   }
 
   /// The logbook keeps [decision].
   void decided(FlightDirectorDecisionOnAction decision) {
     if (decision.decision case Deny(:final reason)) {
-      _on[decision.trajectoryId]?.proposals[decision.proposed]?.denied = reason;
+      final proposed = decision.proposed;
+      _on[decision.trajectoryId]?.of[proposed]?.proposals[proposed]?.denied =
+          reason;
     }
   }
 
-  /// [proposal] ended, as [body], its outcome entry, says.
-  void ended(EntryId proposal, Uint8List body) {
+  /// What [entry] let go ended, as [body], its outcome entry, says: a
+  /// proposal, or a notice, which is named by the entry that asked for it.
+  void ended(EntryId entry, Uint8List body) {
     for (final on in _on.values) {
-      if (on.proposals[proposal] case final proposal?) {
-        proposal.cameToNothing = proposal.isReply
-            ? _nothingWasSent(body)
+      if (on.of[entry] case final about?) {
+        about.proposals[entry]?.cameToNothing = about.isReply
+            ? _outcomeOfPost(body) is NothingRan
             : !_heldAnAnswer(body);
         return;
       }
     }
+    if (!_answered.contains(entry) || !_noticeWasNotPosted(body)) return;
+    for (final asked in _sinceAPersonWrote.values) {
+      asked.remove(entry);
+    }
+    if (_askedAbout[entry] case final about? when about.toldBy == entry) {
+      about.toldBy = null;
+    }
   }
 
-  /// A person wrote on [trajectory], so the count of notices starts again.
+  /// A person wrote on [trajectory], the message that started it included, so
+  /// its conversation's count of notices starts again.
   void personWrote(TrajectoryId trajectory) =>
-      _on[trajectory]?.sinceAPersonWrote = 0;
+      _sinceAPersonWrote.remove(conversationOf(trajectory));
 
   /// [entry], on [trajectory], asks for a notice about the proposal [about].
   void asked(
@@ -103,18 +136,38 @@ final class RefusalNotices {
     required TrajectoryId trajectory,
     required EntryId about,
   }) {
-    if (_on[trajectory]?.proposals[about] case final proposal?) {
-      _askedAbout[entry] = proposal;
+    if (_on[trajectory]?.of[about] case final about?) {
+      _askedAbout[entry] = about;
     }
   }
 
-  /// The logbook keeps [decision]. Told twice about one, as when the service
-  /// reads back what it just wrote, nothing changes.
+  /// This service just wrote [decision], and will read it back.
+  void wrote(RefusalNoticeDecision decision) {
+    if (_permitted(decision) case final conversation?) {
+      _notReadBack[decision.asked] = conversation;
+    }
+  }
+
+  /// [decision] is next in the logbook.
   void answered(RefusalNoticeDecision decision) {
-    if (!_answered.add(decision.asked)) return;
-    if (decision case RefusalNoticePermission(:final trajectoryId)) {
-      _at(trajectoryId).sinceAPersonWrote++;
-      _askedAbout[decision.asked]?.told = true;
+    if (_permitted(decision) case final conversation?) {
+      _notReadBack.remove(decision.asked);
+      _sinceAPersonWrote
+          .putIfAbsent(conversation, () => {})
+          .add(decision.asked);
+    }
+  }
+
+  /// Notes that [decision] is the answer, and returns the conversation it
+  /// lets a notice into; null when it lets none.
+  AddressInExternalSystem? _permitted(RefusalNoticeDecision decision) {
+    _answered.add(decision.asked);
+    switch (decision) {
+      case NoRefusalNotice():
+        return null;
+      case RefusalNoticePermission(:final asked, :final trajectoryId):
+        _askedAbout[asked]?.toldBy = asked;
+        return conversationOf(trajectoryId);
     }
   }
 
@@ -122,6 +175,14 @@ final class RefusalNotices {
   void cannotAnswer(EntryId asked) => _answered.add(asked);
 
   bool isAnswered(EntryId asked) => _answered.contains(asked);
+
+  /// Whether people were told, or are about to be, that the reply proposed as
+  /// [proposal] on [trajectory] wasn't sent.
+  bool toldOf(EntryId proposal, {required TrajectoryId trajectory}) =>
+      switch (_on[trajectory]?.of[proposal]) {
+        final about? => about.isReply && about.toldBy != null,
+        null => false,
+      };
 
   /// The answer to [asked], an entry on [trajectory] asking for a notice about
   /// [proposal]. A notice may be posted until [validUntil].
@@ -133,19 +194,28 @@ final class RefusalNotices {
   }) {
     NoRefusalNotice none(NoNoticeBecause because) =>
         NoRefusalNotice(asked, because: because);
-    final on = _on[trajectory];
-    final about = on?.proposals[proposal];
-    if (on == null || about == null || !about.cameToNothing) {
+    final about = _on[trajectory]?.of[proposal];
+    if (about == null || !about.cameToNothing) {
       return none(NoNoticeBecause.nothingToTell);
     }
-    if (about.told) return none(NoNoticeBecause.alreadyTold);
+    if (about.toldBy != null) return none(NoNoticeBecause.alreadyTold);
+    final denied = about.proposals.values.last.denied;
     final RefusalNotice? notice;
     if (!about.isReply) {
-      notice = noticeOfModelCallFailed(about.denied);
-    } else if (cardSpeaksFor(trajectory, proposal, about.place)) {
-      notice = null;
+      notice = noticeOfModelCallFailed(denied);
     } else {
-      notice = noticeOfReplyNotSent(about.denied);
+      switch (toldByCard(trajectory, about.proposals.keys)) {
+        case ToldByCard.cardTells:
+          return none(NoNoticeBecause.shownAnotherWay);
+        case ToldByCard.noCard || ToldByCard.onlyThatItWasApproved
+            when denied is WaitsOnPerson:
+          // Its card, or the proposal after its approval, is still to come.
+          return none(NoNoticeBecause.nothingToTell);
+        case ToldByCard.noCard ||
+            ToldByCard.onlyThatItWasApproved ||
+            ToldByCard.cardNotPosted:
+          notice = noticeOfReplyNotSent(denied);
+      }
     }
     if (notice == null) return none(NoNoticeBecause.shownAnotherWay);
     final rules = rulesFor(trajectory);
@@ -157,7 +227,7 @@ final class RefusalNotices {
         break;
     }
     if (rules.most case AtMostMessages(:final messages)
-        when on.sinceAPersonWrote >= messages) {
+        when _countIn(conversationOf(trajectory)) >= messages) {
       return none(NoNoticeBecause.limitReached);
     }
     final row = rules.row;
@@ -180,46 +250,67 @@ final class RefusalNotices {
         none(NoNoticeBecause.doesNotFit);
   }
 
-  /// Nothing more goes out on [trajectory].
+  /// How many notices [conversation] had since a person last wrote there.
+  int _countIn(AddressInExternalSystem? conversation) =>
+      (_sinceAPersonWrote[conversation]?.length ?? 0) +
+      _notReadBack.values.where((c) => c == conversation).length;
+
+  /// Nothing more goes out on [trajectory]. Its notices still count in its
+  /// conversation.
   void trajectoryClosed(TrajectoryId trajectory) {
     final on = _on.remove(trajectory);
     if (on == null) return;
-    final proposals = {...on.proposals.values};
-    _askedAbout.removeWhere((_, about) => proposals.contains(about));
+    final closed = {...on.of.values};
+    _askedAbout.removeWhere((_, about) => closed.contains(about));
   }
 }
 
 final class _OnTrajectory {
+  /// Each reply and model call, by where it was first proposed.
+  final at = <({PlaceInTrajectory first, bool isReply}), _ReplyOrModelCall>{};
+
+  /// The same ones, by every proposal of each.
+  final of = <EntryId, _ReplyOrModelCall>{};
+}
+
+/// One reply, which is proposed again once someone answers its approval card,
+/// or one model call.
+final class _ReplyOrModelCall {
+  _ReplyOrModelCall({required this.isReply});
+
+  final bool isReply;
+
+  /// Every proposal of it, in logbook order.
   final proposals = <EntryId, _Proposal>{};
 
-  /// How many notices were allowed since a person last wrote.
-  var sinceAPersonWrote = 0;
+  /// The entry that asked for the notice about it, once one is allowed and
+  /// unless that was never posted.
+  EntryId? toldBy;
+
+  /// Whether every proposal of it ended with nothing sent, or no answer.
+  bool get cameToNothing => proposals.values.every((p) => p.cameToNothing);
 }
 
 final class _Proposal {
-  _Proposal(this.place, {required this.isReply});
-
-  final PlaceInTrajectory place;
-
-  /// Whether it is a post; a model call otherwise.
-  final bool isReply;
-
   /// Why it was denied; null when it wasn't, or not by the rules.
   DenialReason? denied;
 
   /// Whether it ended with nothing sent, or no answer.
   var cameToNothing = false;
-
-  /// Whether a notice about it was allowed.
-  var told = false;
 }
 
-/// Whether [body], a post's outcome entry, says that nothing of it was sent.
-/// One that can't be read may have been sent in part.
-bool _nothingWasSent(Uint8List body) {
-  final outcome = _outcomeIn(body, (json) => json);
-  return outcome is NothingRan;
-}
+/// The outcome [body], a post's outcome entry, holds; null when it can't be
+/// read, and some of the post may then have been sent.
+Outcome<List<PostedMessage>>? _outcomeOfPost(Uint8List body) => _outcomeIn(
+  body,
+  (json) => [for (final m in json.asList()) decodePostedMessage(m)],
+);
+
+/// Whether [body], a notice's outcome entry, says that no message was posted.
+bool _noticeWasNotPosted(Uint8List body) => switch (_outcomeOfPost(body)) {
+  NothingRan() || Ran(output: []) => true,
+  Ran() || StoppedPartway() || null => false,
+};
 
 /// Whether [body], a model call's outcome entry, holds the model's answer.
 bool _heldAnAnswer(Uint8List body) =>

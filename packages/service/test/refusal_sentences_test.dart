@@ -56,12 +56,12 @@ void main() {
     );
   });
 
-  test('a reply nobody can be asked to approve says so', () {
+  test('a reply whose approval card was not posted says so', () {
     expect(
       noticeOfReplyNotSent(WaitsOnPerson.of({_nick})),
       _says(
         "The agent's reply wasn't sent, because it needs someone's approval, "
-        "and that can't be asked for here.",
+        "and the request for that couldn't be posted.",
       ),
     );
   });

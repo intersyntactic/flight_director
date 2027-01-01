@@ -78,6 +78,22 @@ final class NotWhatTheCardShowed extends ApprovalOfAction {
   const NotWhatTheCardShowed();
 }
 
+/// What people were told of an action by a card asking about it.
+enum ToldByCard {
+  /// No card was asked for yet.
+  noCard,
+
+  /// A card tells what became of it: one is open, or was refused, or nobody
+  /// answered it in time.
+  cardTells,
+
+  /// Someone approved it, and the card says nothing of what came after.
+  onlyThatItWasApproved,
+
+  /// A card was asked for, and none was posted.
+  cardNotPosted,
+}
+
 /// The approval cards on [trajectory].
 final class ApprovalCards {
   ApprovalCards(this.trajectory);
@@ -86,6 +102,10 @@ final class ApprovalCards {
 
   final _cards = <EntryId, _Card>{};
   final _spent = <EntryId>{};
+
+  /// The actions a card was asked for and not posted, each by its first
+  /// proposal.
+  final _cardNotPosted = <EntryId>{};
 
   /// The presses on messages no card is known to be yet: a press can be
   /// admitted before the outcome that says which message a card became. The
@@ -144,7 +164,12 @@ final class ApprovalCards {
   }
 
   /// The card proposed as [card] was not posted, so nobody can answer it.
-  void notPosted(EntryId card) => _cards.remove(card);
+  void notPosted(EntryId card) {
+    if (_cards.remove(card) case final card?) notAllowed(card.deniedProposal);
+  }
+
+  /// A card about the action first proposed as [deniedProposal] was denied.
+  void notAllowed(EntryId deniedProposal) => _cardNotPosted.add(deniedProposal);
 
   /// How [press], at [now], ends the card it was on, for the caller to write
   /// down; null when it ends none. [mayOkay] says which person whose okay
@@ -235,16 +260,22 @@ final class ApprovalCards {
   /// one never allowed or never posted.
   HowApprovalCardClosed? howClosed(EntryId card) => _cards[card]?.end?.how;
 
-  /// How the card about the action first proposed as [deniedProposal] closed,
-  /// its `closed` null while it is open; null when there is no such card, or
-  /// it was never posted.
-  ({HowApprovalCardClosed? closed})? endOfCardAbout(EntryId deniedProposal) =>
-      switch (_cards.values
-          .where((c) => c.deniedProposal == deniedProposal)
-          .firstOrNull) {
-        null => null,
-        final card => (closed: card.end?.how),
-      };
+  /// What people were told by a card of the one action proposed as each of
+  /// [proposals].
+  ToldByCard toldOf(Iterable<EntryId> proposals) {
+    final about = {...proposals};
+    final ends = [
+      for (final card in _cards.values)
+        if (about.contains(card.deniedProposal)) card.end?.how,
+    ];
+    if (ends.any((how) => how is! ClosedByApproval)) {
+      return ToldByCard.cardTells;
+    }
+    if (ends.isNotEmpty) return ToldByCard.onlyThatItWasApproved;
+    return about.any(_cardNotPosted.contains)
+        ? ToldByCard.cardNotPosted
+        : ToldByCard.noCard;
+  }
 
   /// Whether a card already asks, or asked, about the action first proposed
   /// as [deniedProposal].

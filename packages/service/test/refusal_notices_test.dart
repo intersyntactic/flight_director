@@ -8,6 +8,8 @@ import 'package:is_action_vocabulary/is_action_vocabulary.dart';
 import 'package:is_agent_loop_entries/is_agent_loop_entries.dart';
 import 'package:is_conversation_vocabulary/is_conversation_vocabulary.dart';
 import 'package:is_flight_director_entries/is_flight_director_entries.dart';
+import 'package:is_flight_director_service/src/approval_cards.dart'
+    show ToldByCard;
 import 'package:is_flight_director_service/src/refusal_notices.dart';
 import 'package:is_model_vocabulary/is_model_vocabulary.dart'
     show FinishedModelOutput;
@@ -32,7 +34,11 @@ Uint8List _outcome(Object? result) =>
 /// Whether [action], ended as [body] says, is one a notice may tell of.
 bool _cameToNothing(Action<Object> action, Uint8List body) {
   final notices =
-      RefusalNotices(rulesFor: (_) => null, cardSpeaksFor: (_, _, _) => false)
+      RefusalNotices(
+          rulesFor: (_) => null,
+          conversationOf: (_) => null,
+          toldByCard: (_, _) => ToldByCard.noCard,
+        )
         ..proposed(
           _proposal,
           trajectory: _trajectory,

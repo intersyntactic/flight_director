@@ -1339,7 +1339,8 @@ Future<void> runFlightDirectorService({
 
   final notices = RefusalNotices(
     rulesFor: onRefusalNotice,
-    cardSpeaksFor: approvals.cardSpeaksFor,
+    conversationOf: (trajectory) => atOf[trajectory]?.address,
+    toldByCard: approvals.toldByCard,
   );
 
   // The entries asking for a notice read before the backlog is in, which may
@@ -1405,6 +1406,19 @@ Future<void> runFlightDirectorService({
     _ExpiryDue(proposed, decision, attempt: 0),
   );
 
+  // What [decide] answers; null when it throws, which is logged and must
+  // refuse the entry [id] rather than stop the service: the restart would
+  // consider the same entry and throw again. Only the error's type is
+  // logged, since its message could hold what the agent wrote.
+  T? orNullIfItThrows<T extends Object>(EntryId id, T Function() decide) {
+    try {
+      return decide();
+    } on Object catch (error, stack) {
+      say('${id.hex}: deciding threw, refusing: ${error.runtimeType}\n$stack');
+      return null;
+    }
+  }
+
   // Answers [asked], an entry on [trajectory] asking for a notice about
   // [proposal]. Nothing waits on the answer.
   Future<void> answerNoticeAsked(
@@ -1413,19 +1427,24 @@ Future<void> runFlightDirectorService({
     required EntryId proposal,
   }) async {
     if (notices.isAnswered(asked)) return;
-    final decision = notices.answer(
-      asked,
-      trajectory: trajectory,
-      proposal: proposal,
-      validUntil: now().toUtc().add(allowValidFor),
-    );
+    final decision =
+        orNullIfItThrows(
+          asked,
+          () => notices.answer(
+            asked,
+            trajectory: trajectory,
+            proposal: proposal,
+            validUntil: now().toUtc().add(allowValidFor),
+          ),
+        ) ??
+        NoRefusalNotice(asked, because: NoNoticeBecause.decidingFailed);
     final kept = await writeRefusalNoticeDecision(decision);
     if (kept == null) {
       notices.cannotAnswer(asked);
       say('${asked.hex}: the logbook takes no answer to its notice');
       return;
     }
-    notices.answered(decision);
+    notices.wrote(decision);
     say('${asked.hex}: ${decision.describe()}');
     if (decision case RefusalNoticePermission(:final validUntil)) {
       expireUntaken(asked, kept, validUntil);
@@ -1632,21 +1651,15 @@ Future<void> runFlightDirectorService({
     );
   }
 
-  // What [decide] answers; null when it throws, which is logged and must
-  // refuse the proposal [id] rather than stop the service: the restart
-  // would consider the same proposal and throw again. Only the error's type
-  // is logged, since its message could hold what the agent wrote.
-  T? orNullIfItThrows<T extends Object>(EntryId id, T Function() decide) {
-    try {
-      return decide();
-    } on Object catch (error, stack) {
-      say('${id.hex}: deciding threw, refusing: ${error.runtimeType}\n$stack');
-      return null;
-    }
-  }
-
   const postFailed = Refuse(
     RefusedByRules('the flight director failed while deciding it'),
+  );
+
+  // A reply people were told wasn't sent must stay unsent.
+  const toldNotSent = Refuse(
+    RefusedByRules(
+      'people here were told that it was not sent; propose it afresh',
+    ),
   );
 
   // What to rule on [action], the post [entry] proposes; null when its
@@ -1656,6 +1669,9 @@ Future<void> runFlightDirectorService({
     PostAction action,
     PlaceInTrajectory place,
   ) async {
+    if (notices.toldOf(entry.id, trajectory: entry.trajectory)) {
+      return toldNotSent;
+    }
     final PostGrant<OrdinaryPostShape> grant;
     final OkayNeeded? needed;
     switch (orNullIfItThrows(
@@ -1879,7 +1895,12 @@ Future<void> runFlightDirectorService({
               },
               onPost: (_) => ruledOnPost,
               onApprovalCard: (action) =>
-                  approvals.cardFor(entry.trajectory, action),
+                  notices.toldOf(
+                    action.deniedProposal,
+                    trajectory: entry.trajectory,
+                  )
+                  ? toldNotSent
+                  : approvals.cardFor(entry.trajectory, action),
               onClosedCardChange: (action) => approvals.changeFor(
                 entry.trajectory,
                 action,
@@ -2209,6 +2230,7 @@ Future<void> runFlightDirectorService({
               rulesOf[trajectoryId] = makeup;
               final at = _addressOf(starts);
               atOf[trajectoryId] = at;
+              if (_saidByAPerson(kind, body)) notices.personWrote(trajectoryId);
               onTrajectoryStarted?.call(trajectoryId, at, makeup, entryId);
               await admit(event, trajectoryId);
               if (build(trajectoryId) != null) {
