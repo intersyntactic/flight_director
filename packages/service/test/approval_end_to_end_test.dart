@@ -532,6 +532,9 @@ final class _Asking {
 
   /// Whether reading the rules for a notice throws.
   var noticeRulesThrow = false;
+
+  /// Whether reading the rules for a card throws.
+  var cardRulesThrow = false;
   var _presses = 0;
 
   /// The rules in force from the next [start].
@@ -554,7 +557,9 @@ final class _Asking {
       writeRefusal: writer.writeRefusal,
       writeLogbookEntry: writer.writeLogbookEntry,
       writeDrawingRequest: writer.writeDrawingRequest,
-      onApprovalCard: grants.onApprovalCard,
+      onApprovalCard: (trajectory, {under}) => cardRulesThrow
+          ? throw StateError('the rules broke')
+          : grants.onApprovalCard(trajectory, under: under),
       personWhoMayOkay: grants.personWhoMayOkay,
       rulesInForce: () => grants.rulesInForce,
       onRefusalNotice: (trajectory) => noticeRulesThrow
@@ -1802,6 +1807,35 @@ void main() {
         await asking.outcomeOf(asking.proposeCard(denied, why: 'x' * 201));
         expect(await asking.notice(denied), tells(requestNotPosted));
       });
+
+      for (final restarted in [false, true]) {
+        final after = restarted ? ', after a restart' : '';
+
+        test('does not say that a card which may show was not '
+            'posted$after', () async {
+          await askedToOkay(posted: false);
+          asking.ends(
+            card.card,
+            const StoppedPartway(done: null, why: 'the line dropped'),
+          );
+          if (restarted) await asking.restart();
+          expect(
+            await asking.notice(card.denied),
+            tells("The agent's reply couldn't be sent."),
+          );
+        });
+
+        test('says so when deciding its card failed$after', () async {
+          begin();
+          final denied = asking.propose(_post, _first);
+          expect(await asking.decisionOn(denied), _waitsOnHart);
+          asking.cardRulesThrow = true;
+          await asking.outcomeOf(asking.proposeCard(denied));
+          asking.cardRulesThrow = false;
+          if (restarted) await asking.restart();
+          expect(await asking.notice(denied), tells(requestNotPosted));
+        });
+      }
 
       test('waits until its card is asked for', () async {
         begin();

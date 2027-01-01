@@ -45,11 +45,11 @@ bool _cameToNothing(Action<Object> action, Uint8List body) {
           place: ProposedForThePost.at(0, 0),
           action: action,
         )
+        ..asked(_asked, trajectory: _trajectory, about: _proposal)
         ..ended(_proposal, body);
   return switch (notices.answer(
     _asked,
     trajectory: _trajectory,
-    proposal: _proposal,
     validUntil: DateTime.utc(2027),
   )) {
     NoRefusalNotice(because: NoNoticeBecause.nothingToTell) => false,
@@ -79,6 +79,35 @@ void main() {
     for (final body in [sent, partway, unreadable]) {
       expect(_cameToNothing(_reply, body), isFalse);
     }
+  });
+
+  test('an entry that asks about a proposal not read yet has no notice', () {
+    final notices =
+        RefusalNotices(
+            rulesFor: (_) => null,
+            conversationOf: (_) => null,
+            toldByCard: (_, _) => ToldByCard.noCard,
+          )
+          ..asked(_asked, trajectory: _trajectory, about: _proposal)
+          ..proposed(
+            _proposal,
+            trajectory: _trajectory,
+            place: ProposedForThePost.at(0, 0),
+            action: _reply,
+          )
+          ..ended(_proposal, nothing);
+    expect(
+      notices.answer(
+        _asked,
+        trajectory: _trajectory,
+        validUntil: DateTime.utc(2027),
+      ),
+      isA<NoRefusalNotice>().having(
+        (n) => n.because,
+        'because',
+        NoNoticeBecause.nothingToTell,
+      ),
+    );
   });
 
   test('a model call came to nothing unless it holds an answer', () {

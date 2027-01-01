@@ -116,7 +116,7 @@ final class RefusalNotices {
         return;
       }
     }
-    if (!_answered.contains(entry) || !_noticeWasNotPosted(body)) return;
+    if (!_answered.contains(entry) || !nothingWasPosted(body)) return;
     for (final asked in _sinceAPersonWrote.values) {
       asked.remove(entry);
     }
@@ -184,17 +184,16 @@ final class RefusalNotices {
         null => false,
       };
 
-  /// The answer to [asked], an entry on [trajectory] asking for a notice about
-  /// [proposal]. A notice may be posted until [validUntil].
+  /// The answer to [asked], an entry on [trajectory] asking for a notice. It
+  /// may be posted until [validUntil].
   RefusalNoticeDecision answer(
     EntryId asked, {
     required TrajectoryId trajectory,
-    required EntryId proposal,
     required DateTime validUntil,
   }) {
     NoRefusalNotice none(NoNoticeBecause because) =>
         NoRefusalNotice(asked, because: because);
-    final about = _on[trajectory]?.of[proposal];
+    final about = _askedAbout[asked];
     if (about == null || !about.cameToNothing) {
       return none(NoNoticeBecause.nothingToTell);
     }
@@ -215,6 +214,11 @@ final class RefusalNotices {
             ToldByCard.onlyThatItWasApproved ||
             ToldByCard.cardNotPosted:
           notice = noticeOfReplyNotSent(denied);
+        case ToldByCard.cardMayShowInPart:
+          // People may see the request, so the notice can't say it isn't there.
+          notice = noticeOfReplyNotSent(
+            denied is WaitsOnPerson ? null : denied,
+          );
       }
     }
     if (notice == null) return none(NoNoticeBecause.shownAnotherWay);
@@ -306,8 +310,9 @@ Outcome<List<PostedMessage>>? _outcomeOfPost(Uint8List body) => _outcomeIn(
   (json) => [for (final m in json.asList()) decodePostedMessage(m)],
 );
 
-/// Whether [body], a notice's outcome entry, says that no message was posted.
-bool _noticeWasNotPosted(Uint8List body) => switch (_outcomeOfPost(body)) {
+/// Whether [body], the outcome entry of a post, a card or a notice, says that
+/// no message was posted.
+bool nothingWasPosted(Uint8List body) => switch (_outcomeOfPost(body)) {
   NothingRan() || Ran(output: []) => true,
   Ran() || StoppedPartway() || null => false,
 };

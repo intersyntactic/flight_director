@@ -1345,8 +1345,7 @@ Future<void> runFlightDirectorService({
 
   // The entries asking for a notice read before the backlog is in, which may
   // hold their answers further on.
-  final noticesAsked =
-      <({EntryId asked, TrajectoryId trajectory, EntryId proposal})>[];
+  final noticesAsked = <({EntryId asked, TrajectoryId trajectory})>[];
 
   // The trajectory of each approval card allowed, by its proposal.
   final cardOn = <EntryId, TrajectoryId>{};
@@ -1419,12 +1418,11 @@ Future<void> runFlightDirectorService({
     }
   }
 
-  // Answers [asked], an entry on [trajectory] asking for a notice about
-  // [proposal]. Nothing waits on the answer.
+  // Answers [asked], an entry on [trajectory] asking for a notice. Nothing
+  // waits on the answer.
   Future<void> answerNoticeAsked(
     EntryId asked, {
     required TrajectoryId trajectory,
-    required EntryId proposal,
   }) async {
     if (notices.isAnswered(asked)) return;
     final decision =
@@ -1433,7 +1431,6 @@ Future<void> runFlightDirectorService({
           () => notices.answer(
             asked,
             trajectory: trajectory,
-            proposal: proposal,
             validUntil: now().toUtc().add(allowValidFor),
           ),
         ) ??
@@ -2189,12 +2186,8 @@ Future<void> runFlightDirectorService({
             await considerUnlessAnswered(entry);
           }
           buffered.clear();
-          for (final (:asked, :trajectory, :proposal) in noticesAsked) {
-            await answerNoticeAsked(
-              asked,
-              trajectory: trajectory,
-              proposal: proposal,
-            );
+          for (final (:asked, :trajectory) in noticesAsked) {
+            await answerNoticeAsked(asked, trajectory: trajectory);
           }
           noticesAsked.clear();
           dropUnneededDrawings();
@@ -2493,11 +2486,14 @@ Future<void> runFlightDirectorService({
           answered.add(proposal);
           decidedUnanswered.remove(proposal);
           notices.ended(proposal, body);
+          final mayShowInPart = !nothingWasPosted(body);
+          approvals.ended(proposal, mayShowInPart: mayShowInPart);
           if (cardOn.remove(proposal) case final trajectory?) {
             for (final press in approvals.cardEnded(
               proposal,
               trajectory: trajectory,
               as: _cardPosted(body),
+              mayShowInPart: mayShowInPart,
               now: now().toUtc(),
             )) {
               await takePress(trajectory, press);
@@ -2778,17 +2774,9 @@ Future<void> runFlightDirectorService({
             say(line);
             await writeLogbookEntry(line);
           } else if (caughtUp) {
-            await answerNoticeAsked(
-              entryId,
-              trajectory: trajectory,
-              proposal: asked.proposed,
-            );
+            await answerNoticeAsked(entryId, trajectory: trajectory);
           } else {
-            noticesAsked.add((
-              asked: entryId,
-              trajectory: trajectory,
-              proposal: asked.proposed,
-            ));
+            noticesAsked.add((asked: entryId, trajectory: trajectory));
           }
 
         case Entry():
