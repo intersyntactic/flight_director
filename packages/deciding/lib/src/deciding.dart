@@ -304,8 +304,8 @@ final class ProposalToDecide implements ReadToDecide {
             ),
             null when asked.any((a) => a.ruled.sends != null) => deny(
               const RefusedByRules(
-                'a built file is sent only as a row lets it: following no '
-                'redirect, keeping what the row keeps',
+                "a built file is sent only as a row lets it: by the row's "
+                'method, following no redirect, keeping what the row keeps',
               ),
               reliedOn,
             ),

@@ -28,14 +28,19 @@ final _docx = MediaType.parse(
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
 )!;
 final _file = BuiltFile(ObjectId.of(Uint8List.fromList([1, 2, 3])), _docx);
-final _cap = SendsBuiltFile.upTo(100)!;
+final _cap = _capBy(ChangingMethod.put);
+SendsBuiltFile _capBy(ChangingMethod method) =>
+    SendsBuiltFile.upTo(100, method: method)!;
 final _keepsId = KeepsJsonFields(
   JsonFieldsToKeep.of({JsonFieldName.parse('id')!: const KeptScalar()})!,
 );
 
-ProposedRequest _sending({RequestBody? body}) => ProposedRequest.change(
+ProposedRequest _sending({
+  RequestBody? body,
+  ChangingMethod method = ChangingMethod.put,
+}) => ProposedRequest.change(
   _graph,
-  method: ChangingMethod.put,
+  method: method,
   path: _path,
   body: body ?? _file,
   keep: BodyToKeep.text,
@@ -72,19 +77,36 @@ DenialReason _deniedFor(FlightDirectorDecisionOnAction decided) =>
     };
 
 void main() {
-  test("a built file under the row's consent is allowed, carrying the cap "
-      "and the trajectory's suit to the driver, and reads back the same", () {
-    final decided = _decided(_sending(), sends: _cap);
-    final granted = _allowedRequest(decided);
-    expect(granted.sendsBuiltFile?.consent, _cap);
-    expect(granted.sendsBuiltFile?.suit, suit);
-    expect(granted.redirects, const FollowsNoRedirect());
+  for (final method in ChangingMethod.values) {
+    test("a built file under the row's consent to send it by ${method.name} "
+        "is allowed, carrying that consent and the trajectory's suit to the "
+        'driver, and reads back the same', () {
+      final consent = _capBy(method);
+      final decided = _decided(_sending(method: method), sends: consent);
+      final granted = _allowedRequest(decided);
+      expect(granted.sendsBuiltFile?.consent, consent);
+      expect(granted.sendsBuiltFile?.suit, suit);
+      expect(granted.redirects, const FollowsNoRedirect());
 
-    final back = _allowedRequest(historyOf(decided.toEntryBody()));
-    expect(back.sendsBuiltFile?.consent, _cap);
-    expect(back.sendsBuiltFile?.suit, suit);
-    expect(back.proposed.body, _file);
-    expect(back.proposed.path, _path);
+      final back = _allowedRequest(historyOf(decided.toEntryBody()));
+      expect(back.sendsBuiltFile?.consent, consent);
+      expect(back.sendsBuiltFile?.suit, suit);
+      expect(back.proposed.method, method.method);
+      expect(back.proposed.body, _file);
+      expect(back.proposed.path, _path);
+    });
+  }
+
+  test("a built file sent by another method than the row's consent names is "
+      'denied', () {
+    expect(
+      _deniedFor(_decided(_sending(method: ChangingMethod.post), sends: _cap)),
+      isA<RefusedByRules>().having(
+        (r) => r.why,
+        'why',
+        contains("by the row's method"),
+      ),
+    );
   });
 
   test('a built file on a root suit is denied: its folders outlive its '
@@ -129,8 +151,8 @@ void main() {
   });
 
   test('a recorded allow without its send, naming the root suit, with no cap, '
-      "with a send on a plain request, or sent by any method but PUT, "
-      "doesn't read back", () {
+      'with a send on a plain request, or whose request and consent name '
+      "different methods or whose consent names none, doesn't read back", () {
     final decided = _decided(_sending(), sends: _cap);
     final asWritten =
         decisionJson(decided)['makeWebRequests']!
@@ -162,10 +184,25 @@ void main() {
       whyNot(
         withRequest({
           ...one,
-          'sendsBuiltFile': {...send, 'mostBytes': 0},
+          'sendsBuiltFile': {
+            ...send,
+            'consent': {'mostBytes': 0, 'method': 'put'},
+          },
         }),
       ),
-      isNotNull,
+      contains('sendsBuiltFile.consent.mostBytes'),
+    );
+    expect(
+      whyNot(
+        withRequest({
+          ...one,
+          'sendsBuiltFile': {
+            ...send,
+            'consent': {'mostBytes': 100},
+          },
+        }),
+      ),
+      contains('sendsBuiltFile.consent.method'),
     );
     final request =
         one['request']! as Map<String, Object?>; // cast-ok: as written
@@ -181,7 +218,23 @@ void main() {
             'request': {...request, 'method': encodeMethod(method.method)},
           }),
         ),
-        contains('only by PUT'),
+        contains('not changing requests each granted'),
+        reason: method.name,
+      );
+      expect(
+        whyNot(
+          withRequest({
+            ...one,
+            'sendsBuiltFile': {
+              ...send,
+              'consent': {
+                'mostBytes': 100,
+                'method': encodeMethod(method.method),
+              },
+            },
+          }),
+        ),
+        contains('not changing requests each granted'),
         reason: method.name,
       );
     }

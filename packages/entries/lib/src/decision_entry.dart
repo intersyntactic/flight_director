@@ -549,7 +549,7 @@ Object? _decisionToJson(Decision decision) {
                 :final suit,
               ))
                 'sendsBuiltFile': {
-                  'mostBytes': consent.mostBytes,
+                  'consent': encodeSendsBuiltFile(consent),
                   'suit': suit.name,
                 },
               ...by(r.by),
@@ -564,7 +564,10 @@ Object? _decisionToJson(Decision decision) {
         'redirects': encodeRedirectRule(granted.request.redirects),
         ...switch (granted.request.savesToFile) {
           GrantedFileSave(:final consent, :final suit) => {
-            'savesToFile': {'mostBytes': consent.mostBytes, 'suit': suit.name},
+            'savesToFile': {
+              'consent': encodeSavesBodyToFile(consent),
+              'suit': suit.name,
+            },
           },
           null => {'keeps': encodeResponseBodyRule(granted.request.keeps)},
         },

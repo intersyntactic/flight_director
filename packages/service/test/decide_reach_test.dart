@@ -532,7 +532,7 @@ void main() {
     final docx = MediaType.parse(
       'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
     )!;
-    final cap = SendsBuiltFile.upTo(100000)!;
+    final cap = SendsBuiltFile.upTo(100000, method: ChangingMethod.put)!;
     final keepsId = KeepsJsonFields(
       JsonFieldsToKeep.of({JsonFieldName.parse('id')!: const KeptScalar()})!,
     );

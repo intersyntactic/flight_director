@@ -177,11 +177,14 @@ void main() {
             'fetch',
             (w) => {
               ...w,
-              'savesToFile': {...save, 'mostBytes': 0},
+              'savesToFile': {
+                ...save,
+                'consent': {'mostBytes': 0},
+              },
             },
           ),
         ),
-        isNotNull,
+        contains('savesToFile.consent.mostBytes'),
       );
     });
   });

@@ -264,8 +264,8 @@ packages:
     dependency: "direct overridden"
     description:
       path: "."
-      ref: "39e51ccc6fcaaea11e39df8d247665ad87971cf9"
-      resolved-ref: "39e51ccc6fcaaea11e39df8d247665ad87971cf9"
+      ref: "261dbb878acf9da3eca699d9a9907e8565bc3c1f"
+      resolved-ref: "261dbb878acf9da3eca699d9a9907e8565bc3c1f"
       url: "https://github.com/intersyntactic/flight_rules"
     source: git
     version: "0.34.0"
@@ -447,8 +447,8 @@ packages:
     dependency: "direct overridden"
     description:
       path: "."
-      ref: bdf5304669da0557a9739491f8c21e6bda14ff37
-      resolved-ref: bdf5304669da0557a9739491f8c21e6bda14ff37
+      ref: "710d0d66abfe59d36fa2f5ff271d68a67cb99fbc"
+      resolved-ref: "710d0d66abfe59d36fa2f5ff271d68a67cb99fbc"
       url: "https://github.com/intersyntactic/web_request_vocabulary"
     source: git
     version: "0.15.0"
