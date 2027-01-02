@@ -1835,9 +1835,12 @@ Future<void> runFlightDirectorService({
         await writeRefusal(notAProposal.refused());
       case final ProposalToDecide proposal:
         // Nobody is left to hear what came of it, and people are told that the
-        // agent stopped.
+        // agent stopped. A closed card may still change, since that only says
+        // how it ended.
         const stoppedAgent = 'its agent was stopped';
-        final agentStopped = notices.wasAgentStopped(entry.trajectory);
+        final agentStopped =
+            proposal.action is! ChangeClosedApprovalCardAction &&
+            notices.wasAgentStopped(entry.trajectory);
         final PostRuling ruledOnPost;
         if (agentStopped) {
           ruledOnPost = const Refuse(RefusedByRules(stoppedAgent));

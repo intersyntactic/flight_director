@@ -1385,6 +1385,26 @@ void main() {
       );
     });
 
+    test('can change though its agent was stopped since, while the service '
+        'was down', () async {
+      begin();
+      final card = await asking.asked();
+      asking.press(card.secrets.approve);
+      await asking.cardEnd();
+      await asking.stop();
+      final proposed = asking.propose(
+        ChangeClosedApprovalCardAction(cardProposal: card.card),
+        ProposedForAnIntent.at(1, 0, 0),
+      );
+      asking
+        ..agentStops()
+        ..start();
+      expect(
+        await asking.decisionOn(proposed),
+        changesItToSay('Approved by Hart'),
+      );
+    });
+
     test('keeps the layout it was allowed with, whatever the row names '
         'now', () async {
       begin();
