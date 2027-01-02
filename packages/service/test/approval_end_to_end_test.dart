@@ -14,11 +14,15 @@ import 'package:is_action_vocabulary/is_action_vocabulary.dart';
 import 'package:is_agent_loop_entries/is_agent_loop_entries.dart';
 import 'package:is_content_id/is_content_id.dart' show ObjectId;
 import 'package:is_conversation_vocabulary/is_conversation_vocabulary.dart';
+import 'package:is_deck_chief_entries/is_deck_chief_entries.dart'
+    show TrajectoryStoppedAtUnreadableEntry;
 import 'package:is_docking_station_entries/is_docking_station_entries.dart'
     show
         OperatorName,
         SaidOnTrajectory,
         ShownMessageJudgedOnTrajectory,
+        TrajectoryClosed,
+        TrajectoryClosedBecauseDeckChiefStoppedOrRefusedIt,
         TrajectoryClosedByOperator,
         encodeDecision;
 import 'package:is_driver_unit_take_loop/is_driver_unit_take_loop.dart'
@@ -29,7 +33,7 @@ import 'package:is_flight_rules/is_flight_rules.dart';
 import 'package:is_logbook_client/is_logbook_client.dart'
     show CaughtUp, Entry, Subscribed;
 import 'package:is_logbook_vocabulary/is_logbook_vocabulary.dart'
-    show Kind, SenderWritableKind;
+    show Kind, RefusedTrajectoryClosed, SenderWritableKind;
 import 'package:is_model_vocabulary/is_model_vocabulary.dart'
     show ModelAndAccount, ModelName;
 import 'package:is_node_vocabulary/is_node_vocabulary.dart'
@@ -491,22 +495,64 @@ final class _Asking {
     mission = started.mission;
     final assigned = assignedEntry(trajectory, mission);
     _head = assigned.id;
+    _assigned = assigned.entryId;
     logbook
       ..keep(started.entry)
       ..keep(assigned);
   }
 
   /// An operator closes the trajectory.
-  void close() {
-    final (kind, body) = encodeDecision(
-      TrajectoryClosedByOperator(
-        trajectory: trajectory,
-        mission: mission,
-        operator: OperatorName.parse('nick')!,
-        reason: 'test',
+  void close() => _close(
+    TrajectoryClosedByOperator(
+      trajectory: trajectory,
+      mission: mission,
+      operator: OperatorName.parse('nick')!,
+      reason: 'test',
+    ),
+  );
+
+  /// The docking station closes the trajectory the deck chief stopped in
+  /// [stop], in an entry that reads whole or only as far as what it closes.
+  void closeStopped(EntryId stop, {bool readable = true}) => _close(
+    TrajectoryClosedBecauseDeckChiefStoppedOrRefusedIt(
+      trajectory: trajectory,
+      mission: mission,
+      deckChiefEntry: ObjectId.parse(stop.hex)!,
+    ),
+    readable: readable,
+  );
+
+  void _close(TrajectoryClosed close, {bool readable = true}) {
+    final (kind, body) = encodeDecision(close);
+    logbook.keep(
+      logbookEntry(
+        kind,
+        null,
+        readable
+            ? body
+            : jsonBody({
+                ...jsonDecode(utf8.decode(body)) as Map<String, Object?>,
+                'unknown': 1,
+              }),
       ),
     );
-    logbook.keep(logbookEntry(kind, null, body));
+  }
+
+  /// The deck chief stops the trajectory's agent, its entry naming [named] in
+  /// place of the trajectory it is on, if given.
+  EntryId agentStops({TrajectoryId? named}) {
+    final stop = logbookEntry(
+      TrajectoryStoppedAtUnreadableEntry.kind,
+      null,
+      TrajectoryStoppedAtUnreadableEntry(
+        usersAssigned: _assigned,
+        trajectory: named ?? trajectory,
+        unreadable: fakeEntryId(Uint8List.fromList([6, _stops++])),
+      ).toBody(),
+      trajectory: trajectory,
+    );
+    logbook.keep(stop);
+    return stop.entryId;
   }
 
   /// The trajectory closes, and a message from a person or [bot] starts
@@ -523,12 +569,19 @@ final class _Asking {
 
   /// Where the trajectory's posts go.
   final PostEndpoint to;
-  final _rulesFrom = <TrajectoryId, RulesVersion>{};
-  var _rulesRead = 0;
+
+  /// The trajectories whose start tells [allRead] how far the service read.
+  final _marks = <TrajectoryId>{};
+  final _marksRead = <TrajectoryId>{};
   late TrajectoryId trajectory;
   late MissionId mission;
   late ObjectId _head;
+  late EntryId _assigned;
   var _starts = 0;
+  var _stops = 0;
+
+  /// Whether the service starts with no rules but those [logRules] logs.
+  var rulesOnlyFromLogbook = false;
 
   /// Whether reading the rules for a notice throws.
   var noticeRulesThrow = false;
@@ -545,8 +598,8 @@ final class _Asking {
   Future<void>? _service;
 
   void start() {
-    final grants = _grants = GrantsReaches(agency: testAgency)
-      ..noteRulesVersion(rules);
+    final grants = _grants = GrantsReaches(agency: testAgency);
+    if (!rulesOnlyFromLogbook) grants.noteRulesVersion(rules);
     final writer = FlightDirectorEntryWriter(logbook);
     final drain = _drain = StreamController<void>();
     _service = runFlightDirectorService(
@@ -575,10 +628,7 @@ final class _Asking {
       now: () => clock.now,
       startTimer: clock.start,
       onTrajectoryStarted: (trajectory, at, makeup, admission) {
-        if (_rulesFrom[trajectory] case final rules?) {
-          grants.noteRulesVersion(rules);
-          _rulesRead++;
-        }
+        if (_marks.contains(trajectory)) _marksRead.add(trajectory);
         grants.noteTrajectoryStart(
           trajectory,
           at: at,
@@ -586,6 +636,7 @@ final class _Asking {
           admission: admission,
         );
       },
+      onRulesVersion: grants.noteRulesVersion,
       agency: testAgency,
       modelDriversByAccount: const {},
       onRead: grants.onRead,
@@ -609,25 +660,30 @@ final class _Asking {
   /// The newest rules version can't be read.
   void noRulesInForce() => _grants!.noteRulesVersion(null);
 
-  /// [to] is in force from here in the logbook on, after a restart too. A
-  /// rules file can hold no card row yet, so another trajectory's start
-  /// stands in for the entry.
-  void logRules(RulesVersion to) {
-    final started = admittedStartingTrajectory(
-      delivery: 'rules ${_rulesFrom.length}',
-      address: 'teams:19:rules',
+  /// A rules file holding [to] is in force from here in the logbook on, after
+  /// a restart too. Returns its entry.
+  EntryId logRules(RulesVersion to) {
+    final entry = logbookEntry(
+      Kind.parse('rules-version')!,
+      null,
+      jsonBody(to.rules.toJson()),
     );
-    _rulesFrom[started.trajectory] = to;
-    logbook.keep(started.entry);
+    logbook.keep(entry);
+    return entry.entryId;
   }
 
   /// Waits until the service has read everything in the logbook.
   Future<void> allRead() async {
-    final before = _rulesRead;
-    logRules(rules);
+    final mark = admittedStartingTrajectory(
+      delivery: 'mark ${_marks.length}',
+      address: 'teams:19:marks',
+    );
+    _marks.add(mark.trajectory);
+    _marksRead.remove(mark.trajectory);
+    logbook.keep(mark.entry);
     await _eventually(
       'the last entry read',
-      () => _rulesRead > before ? _rulesRead : null,
+      () => _marksRead.contains(mark.trajectory) ? mark : null,
     );
   }
 
@@ -1329,13 +1385,37 @@ void main() {
       );
     });
 
+    test('can change though its agent was stopped since, while the service '
+        'was down', () async {
+      begin();
+      final card = await asking.asked();
+      asking.press(card.secrets.approve);
+      await asking.cardEnd();
+      await asking.stop();
+      final proposed = asking.propose(
+        ChangeClosedApprovalCardAction(cardProposal: card.card),
+        ProposedForAnIntent.at(1, 0, 0),
+      );
+      asking
+        ..agentStops()
+        ..start();
+      expect(
+        await asking.decisionOn(proposed),
+        changesItToSay('Approved by Hart'),
+      );
+    });
+
     test('keeps the layout it was allowed with, whatever the row names '
         'now', () async {
       begin();
       final card = await asking.asked();
       asking.press(card.secrets.approve);
       await asking.cardEnd();
-      asking.rulesBecome(_rules(resultRoom: 5));
+      asking.rulesBecome(_rules(mostBytes: 200));
+      expect(
+        await asking.decide(_changeA, ProposedForAnIntent.at(1, 0, 0)),
+        _deniedSaying('too long to show whole'),
+      );
       expect(await change(card.card), changesItToSay('Approved by Hart'));
     });
 
@@ -1445,10 +1525,10 @@ void main() {
       begin();
       final denied = asking.propose(_changeA, _first);
       expect(await asking.decisionOn(denied), _waitsOnHart);
-      asking.rulesBecome(_rules(resultRoom: _longestResult - 1));
+      asking.rulesBecome(_rules(mostBytes: 590));
       expect(
         await asking.decisionOn(asking.proposeCard(denied)),
-        _deniedSaying('an answer would not fit'),
+        _deniedSaying('too long to show whole'),
       );
     });
 
@@ -1487,14 +1567,6 @@ void main() {
       );
     });
 
-    test('an answer would not fit on the card afterwards', () async {
-      begin(rules: _rules(resultRoom: _longestResult - 1));
-      expect(
-        await asking.decide(_changeA, _first),
-        _deniedSaying('an answer would not fit'),
-      );
-    });
-
     test("the changed card would not fit with its message's id in "
         'it', () async {
       // One byte short of room for the longest id, then just enough.
@@ -1509,15 +1581,20 @@ void main() {
 
     test('a name of many words would not fit once its spaces are '
         'escaped', () async {
-      // Room for a name of one word, with the two spaces before it escaped.
-      final room = _longestResult + 2 * ('&nbsp;'.length - 1);
-      begin(
-        rules: _rules(resultRoom: room, escapes: {' ': '&nbsp;'}),
+      // One byte short of room for the name with the most words, then just
+      // enough.
+      RulesVersion holding(int mostBytes) => _rules(
+        resultRoom: 500,
+        mostBytes: mostBytes,
+        escapes: {' ': '&nbsp;'},
       );
+      begin(rules: holding(814));
       expect(
         await asking.decide(_changeA, _first),
-        _deniedSaying('an answer would not fit'),
+        _deniedSaying('too long to show whole'),
       );
+      begin(rules: holding(815));
+      expect(await asking.decide(_changeA, _first), _waitsOnHart);
     });
 
     test("the conversation's id could not go in the address that changes a "
@@ -1732,6 +1809,28 @@ void main() {
         _deniedSaying('no longer what its approval card showed'),
       );
     });
+  });
+
+  test('a rules file with a card row and a notice row is enough for both, '
+      'after a restart too', () async {
+    asking = _Asking()..rulesOnlyFromLogbook = true;
+    addTearDown(asking.stop);
+    final file = asking.logRules(
+      _rules(told: RefusalsTold.replies, mostNotices: 1),
+    );
+    asking.start();
+    final card = await asking.asked();
+    asking.press(card.secrets.approve);
+    await asking.cardEnd();
+    await asking.restart();
+    expect(await asking.decide(_changeA, _again(0)), _allowedOn(approval()));
+    final (_, notice) = await asking.noticeAnswer(asking.agentStops());
+    expect(
+      notice,
+      isA<RefusalNoticePermission>()
+          .having((n) => n.by.rule, 'row', _row('may-tell'))
+          .having((n) => n.by.rules, 'rules', file),
+    );
   });
 
   group('a notice', () {
@@ -2117,6 +2216,133 @@ void main() {
       asking.start();
       expect((await asking.noticeAnswer(first)).$2, tells(notAllowed));
       expect((await asking.noticeAnswer(second)).$2, limitReached);
+    });
+
+    group('of an agent the deck chief stopped', () {
+      final stopped = tells(
+        "Something in this conversation couldn't be read, so the agent stopped "
+        'and its work here was closed. To start again, send the agent a new '
+        "message (in a group, mention it). If that's a problem, contact an "
+        'admin.',
+      );
+      final closed = tellsNobody(NoNoticeBecause.trajectoryClosed);
+
+      Future<RefusalNoticeDecision> answerTo(EntryId asked) async =>
+          (await asking.noticeAnswer(asked)).$2;
+
+      test('goes out once, however often it is stopped', () async {
+        begin();
+        expect(await answerTo(asking.agentStops()), stopped);
+        final again = tellsNobody(NoNoticeBecause.alreadyTold);
+        expect(await answerTo(asking.agentStops()), again);
+        await asking.restart();
+        expect(await answerTo(asking.agentStops()), again);
+      });
+
+      test('goes out when it stopped while the service was down', () async {
+        begin();
+        await asking.stop();
+        final stop = asking.agentStops();
+        asking.start();
+        expect(await answerTo(stop), stopped);
+      });
+
+      test('can go out again when it was never posted', () async {
+        begin();
+        final stop = asking.agentStops();
+        expect(await answerTo(stop), stopped);
+        asking.noticeEnds(stop, const NothingRan('Teams was down'));
+        expect(await answerTo(asking.agentStops()), stopped);
+      });
+
+      test(
+        'goes by the setting, the row and the limit for its place',
+        () async {
+          begin(rules: _rules(told: RefusalsTold.nothing));
+          expect(
+            await answerTo(asking.agentStops()),
+            tellsNobody(NoNoticeBecause.notToldHere),
+          );
+          asking.rulesBecome(_rules(notices: false));
+          expect(
+            await answerTo(asking.agentStops()),
+            tellsNobody(NoNoticeBecause.noRow),
+          );
+          begin(rules: _rules(posts: false, mostNotices: 1));
+          expect(await asking.notice(refusedReply()), tells(notAllowed));
+          expect(await answerTo(asking.agentStops()), limitReached);
+        },
+      );
+
+      for (final readable in [true, false]) {
+        final how = readable ? '' : ', in an entry only read in part';
+
+        test('tells nobody once its trajectory closed$how', () async {
+          begin(rules: _rules(posts: false));
+          final reply = refusedReply();
+          await asking.outcomeOf(reply);
+          await asking.stop();
+          final stop = asking.agentStops();
+          final asked = asking.askNotice(reply);
+          asking.closeStopped(stop, readable: readable);
+          asking.start();
+          expect(await answerTo(stop), closed);
+          expect(await answerTo(asked), closed);
+        });
+      }
+
+      test('that comes as its trajectory closes is let go, and the service '
+          'goes on', () async {
+        begin();
+        final trajectory = asking.trajectory;
+        late final EntryId stop;
+        asking.logbook.beforeNextNoticeAnswer = () {
+          asking.closeStopped(stop);
+          throw LogbookRefused(
+            RefusedTrajectoryClosed(ObjectId.parse(trajectory.hex)!),
+          );
+        };
+        stop = asking.agentStops();
+        await asking.allRead();
+        expect(asking._noticeAnswers, isEmpty);
+        asking._startTrajectory();
+        expect(await answerTo(asking.agentStops()), stopped);
+        await asking.restart();
+        expect(await answerTo(stop), closed);
+      });
+
+      for (final restarted in [false, true]) {
+        final after = restarted ? ', after a restart' : '';
+
+        test('is followed by nothing more from it$after', () async {
+          begin(rules: _rules(needsOkay: false));
+          final held = asking.propose(_post, ProposedForThePost.at(0, 0));
+          await asking._eventually('a drawing request', asking.drawingAsked);
+          expect(await answerTo(asking.agentStops()), stopped);
+          if (restarted) await asking.restart();
+          await asking.drawn();
+          final refused = _deniedSaying('its agent was stopped');
+          expect(await asking.decisionOn(held), refused);
+          expect(await asking.decide(_changeA, _first), refused);
+          asking
+            ..close()
+            .._startTrajectory();
+          expect(
+            await asking.decide(_changeA, _first),
+            isA<AllowedWebRequests>(),
+          );
+        });
+      }
+
+      test('needs the entry to name the trajectory it is on', () async {
+        begin();
+        final elsewhere = asking.trajectory;
+        asking._startTrajectory(thread: '2');
+        final odd = asking.agentStops(named: elsewhere);
+        await asking.allRead();
+        expect(asking._noticeAnswers, isEmpty);
+        expect(asking.serviceSaid, contains(startsWith('${odd.hex}: not an')));
+      });
     });
 
     test('whose answer throws is answered with none, and the service goes '

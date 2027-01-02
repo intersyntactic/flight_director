@@ -201,8 +201,8 @@ packages:
     dependency: "direct overridden"
     description:
       path: "."
-      ref: d9c932c83a25792f917e002218494a51a7f745a5
-      resolved-ref: d9c932c83a25792f917e002218494a51a7f745a5
+      ref: a75aad9ada92d1fca97a204243fbebd409263aaf
+      resolved-ref: a75aad9ada92d1fca97a204243fbebd409263aaf
       url: "https://github.com/intersyntactic/conversation_vocabulary"
     source: git
     version: "0.17.0"
@@ -210,8 +210,8 @@ packages:
     dependency: "direct overridden"
     description:
       path: "packages/entries"
-      ref: "8a947da6d964707cb4c965e899048f1dd5b285ad"
-      resolved-ref: "8a947da6d964707cb4c965e899048f1dd5b285ad"
+      ref: "41d8b9c56d2e3c2c5ad4f5eb80204928c333137f"
+      resolved-ref: "41d8b9c56d2e3c2c5ad4f5eb80204928c333137f"
       url: "https://github.com/intersyntactic/deck_chief"
     source: git
     version: "0.5.0"
@@ -219,8 +219,8 @@ packages:
     dependency: "direct overridden"
     description:
       path: "packages/entries"
-      ref: "4e1392401ce5253bec755eaa462a0ffa5d01f2df"
-      resolved-ref: "4e1392401ce5253bec755eaa462a0ffa5d01f2df"
+      ref: "33f23c271733d5952981f67d016b067503edfdad"
+      resolved-ref: "33f23c271733d5952981f67d016b067503edfdad"
       url: "https://github.com/intersyntactic/docking_station"
     source: git
     version: "0.38.0"
@@ -264,8 +264,8 @@ packages:
     dependency: "direct overridden"
     description:
       path: "."
-      ref: fcb7f82ad92fafd4d5349d3cee846a31f778b37e
-      resolved-ref: fcb7f82ad92fafd4d5349d3cee846a31f778b37e
+      ref: "1c3453eef01d7698f0685846b8447ca32774a280"
+      resolved-ref: "1c3453eef01d7698f0685846b8447ca32774a280"
       url: "https://github.com/intersyntactic/flight_rules"
     source: git
     version: "0.34.0"

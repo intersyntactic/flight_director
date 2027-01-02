@@ -44,7 +44,7 @@ import 'package:is_conversation_vocabulary/is_conversation_vocabulary.dart'
         WhyNotDrawn,
         decodePostedMessage;
 import 'package:is_deck_chief_entries/is_deck_chief_entries.dart'
-    show UsersAssignedToTrajectory;
+    show TrajectoryStoppedAtUnreadableEntry, UsersAssignedToTrajectory;
 import 'package:is_docking_station_entries/is_docking_station_entries.dart'
     show DockingStationEntryKind, MessageSaidAdmitted, decodeDecision;
 import 'package:is_relayed_event_vocabulary/is_relayed_event_vocabulary.dart'
@@ -62,6 +62,7 @@ import 'package:is_docking_station_entries/trajectory_followers.dart'
         TrajectoryClosedRead,
         TrajectoryStarts,
         UnreadableForTrajectoryFollowers,
+        UnreadableTrajectoryClose,
         VerdictGoesOnTrajectory,
         readForTrajectoryFollowers;
 import 'package:is_driver_unit_take_loop/is_driver_unit_take_loop.dart'
@@ -853,6 +854,7 @@ final _refusedCallSettingsChoiceKind =
     FlightDirectorRefusedCallSettingsChoice.kind;
 final _approvalCardClosedKind = ApprovalCardClosed.kind;
 final _refusalNoticeAskedKind = RefusalNoticeAsked.kind;
+final _agentStoppedKind = TrajectoryStoppedAtUnreadableEntry.kind;
 final _servingKind = Kind.driverProcessServing;
 final _stoppedKind = Kind.driverProcessStopped;
 final _modelRequestKind = ModelRequestFromPieces.kind;
@@ -881,6 +883,7 @@ final kindsTheFlightDirectorReads = {
   _modelRequestPieceKind,
   _approvalCardClosedKind,
   _refusalNoticeAskedKind,
+  _agentStoppedKind,
 };
 
 /// [kindsTheFlightDirectorReads], and the kind each of [platforms]'
@@ -1771,6 +1774,34 @@ Future<void> runFlightDirectorService({
     return trajectories[id] = Trajectory(id: id, writer: writer, suit: suit);
   }
 
+  // [proposal]'s refusal because [why], whatever it proposes; null when
+  // deciding it throws.
+  FlightDirectorDecisionOnAction? refusedWhateverItIs(
+    EntryId id,
+    ProposalToDecide proposal,
+    String why,
+  ) {
+    final refusal = Refuse(RefusedByRules(why));
+    return orNullIfItThrows(
+      id,
+      () => proposal.decided(
+        agency: agency,
+        validUntil: now().toUtc(),
+        blocked: const <BlockingEntry>{},
+        modelDriverOf: (account) => modelDriversByAccount[account],
+        onRead: (_) => refusal,
+        onWrite: (_) => refusal,
+        onRun: (_) => refusal,
+        onWebRequests: (_) => refusal,
+        onFetch: (_) => refusal,
+        onModelCall: (_) => refusal,
+        onPost: (_) => refusal,
+        onApprovalCard: (_) => refusal,
+        onClosedCardChange: (_) => refusal,
+      ),
+    );
+  }
+
   // Decides [entry]. A post is ruled on by [postRuling] when it is given,
   // and by [rulingOnPost] otherwise.
   Future<void> consider(_Buffered entry, {PostRuling? postRuling}) async {
@@ -1803,8 +1834,17 @@ Future<void> runFlightDirectorService({
         say('${notAProposal.id.hex}: proposal unreadable: ${notAProposal.why}');
         await writeRefusal(notAProposal.refused());
       case final ProposalToDecide proposal:
+        // Nobody is left to hear what came of it, and people are told that the
+        // agent stopped. A closed card may still change, since that only says
+        // how it ended.
+        const stoppedAgent = 'its agent was stopped';
+        final agentStopped =
+            proposal.action is! ChangeClosedApprovalCardAction &&
+            notices.wasAgentStopped(entry.trajectory);
         final PostRuling ruledOnPost;
-        if (proposal.action case final PostAction action) {
+        if (agentStopped) {
+          ruledOnPost = const Refuse(RefusedByRules(stoppedAgent));
+        } else if (proposal.action case final PostAction action) {
           final ruling =
               postRuling ?? await rulingOnPost(entry, action, proposal.place);
           if (ruling == null) {
@@ -1820,6 +1860,9 @@ Future<void> runFlightDirectorService({
         // The decision on it, with any okay it needs taken into account, or
         // [asIfOkayed], as it would be once someone gave that okay.
         FlightDirectorDecisionOnAction? decide({bool asIfOkayed = false}) {
+          if (agentStopped) {
+            return refusedWhateverItIs(entry.id, proposal, stoppedAgent);
+          }
           R settled<R>(Ruled<R> ruled, R Function(Refuse refusal) refused) {
             if (asIfOkayed) {
               if (ruled case RuledOnceOkayed(
@@ -1965,24 +2008,7 @@ Future<void> runFlightDirectorService({
             // The logbook keeps a deny where an allow can't attach, so the
             // loop waiting on this proposal is answered by one, with the
             // reason.
-            final denied = orNullIfItThrows(
-              entry.id,
-              () => proposal.decided(
-                agency: agency,
-                validUntil: now().toUtc(),
-                blocked: const <BlockingEntry>{},
-                modelDriverOf: (account) => modelDriversByAccount[account],
-                onRead: (_) => Refuse(RefusedByRules(why)),
-                onWrite: (_) => Refuse(RefusedByRules(why)),
-                onRun: (_) => Refuse(RefusedByRules(why)),
-                onWebRequests: (_) => Refuse(RefusedByRules(why)),
-                onFetch: (_) => Refuse(RefusedByRules(why)),
-                onModelCall: (_) => Refuse(RefusedByRules(why)),
-                onPost: (_) => Refuse(RefusedByRules(why)),
-                onApprovalCard: (_) => Refuse(RefusedByRules(why)),
-                onClosedCardChange: (_) => Refuse(RefusedByRules(why)),
-              ),
-            );
+            final denied = refusedWhateverItIs(entry.id, proposal, why);
             final deniedWritten = switch (denied) {
               null => const DecisionRefused(DecisionNotKept.bytesRefused),
               final denied => await trajectory.consider(denied),
@@ -2362,8 +2388,11 @@ Future<void> runFlightDirectorService({
           )) {
             TrajectoryClosedRead<TrajectoryMakeup, RulesTable>(
               trajectory: final trajectory,
-            ) =>
-              trajectory,
+            ) ||
+            // It closed, whatever else of the entry can't be read.
+            UnreadableTrajectoryClose<TrajectoryMakeup, RulesTable>(
+              trajectory: final trajectory,
+            ) => trajectory,
             TrajectoryStarts<TrajectoryMakeup, RulesTable>() ||
             EventGoesOnTrajectory<TrajectoryMakeup, RulesTable>() ||
             VerdictGoesOnTrajectory<TrajectoryMakeup, RulesTable>() ||
@@ -2774,6 +2803,23 @@ Future<void> runFlightDirectorService({
             say(line);
             await writeLogbookEntry(line);
           } else if (caughtUp) {
+            await answerNoticeAsked(entryId, trajectory: trajectory);
+          } else {
+            noticesAsked.add((asked: entryId, trajectory: trajectory));
+          }
+
+        case Entry(:final id, :final kind, :final entryId, :final body)
+            when kind == _agentStoppedKind:
+          final trajectory = entryIndex.trajectoryOf(id);
+          final stopped = TrajectoryStoppedAtUnreadableEntry.parse(body);
+          if (trajectory == null || stopped?.trajectory != trajectory) {
+            final line = '${id.hex}: not an entry saying its agent was stopped';
+            say(line);
+            await writeLogbookEntry(line);
+            break;
+          }
+          notices.agentStopped(entryId, trajectory: trajectory);
+          if (caughtUp) {
             await answerNoticeAsked(entryId, trajectory: trajectory);
           } else {
             noticesAsked.add((asked: entryId, trajectory: trajectory));

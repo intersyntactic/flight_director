@@ -31,7 +31,10 @@
   `onWebRequests` and `onFetch` answer a `Ruled`. New setting:
   `CARD_CHANGE_VALID_FOR_SECONDS`, 30 when unset.
 - A conversation can be told that a reply wasn't sent or a model call failed,
-  in the service's own words, when the loop asks (`refusal-notice-asked`).
+  in the service's own words, when the loop asks (`refusal-notice-asked`), or
+  that its agent was stopped, when the deck chief says so
+  (`trajectory-stopped-at-unreadable-entry`). The logbook's `reads:` line for
+  the flight director needs both kinds.
   `runFlightDirectorService` takes `onRefusalNotice` and
   `writeRefusalNoticeDecision`. The rules' notice row, setting and limit for
   each place apply.

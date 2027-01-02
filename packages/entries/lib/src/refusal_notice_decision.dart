@@ -1,7 +1,7 @@
 part of 'entries.dart';
 
 /// The flight director's answer to an entry asking it to tell a conversation
-/// that something was refused: a [RefusalNoticePermission] or a
+/// that something was refused, or that its agent was stopped: a [RefusalNoticePermission] or a
 /// [NoRefusalNotice]. The entry, [asked], holds ids and no words, and what is
 /// said is the flight director's own.
 ///
@@ -202,6 +202,9 @@ enum NoNoticeBecause {
 
   /// The row's layout can't hold it.
   doesNotFit("its layout can't hold it"),
+
+  /// Its trajectory closed first, and nothing more goes out there.
+  trajectoryClosed('its work here has closed'),
 
   /// The flight director failed while working out the answer.
   decidingFailed('the flight director failed while deciding it');

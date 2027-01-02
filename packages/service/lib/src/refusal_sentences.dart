@@ -58,6 +58,15 @@ RefusalNotice noticeOfModelCallFailed(DenialReason? why) => switch (why) {
   ),
 };
 
+/// The notice that the deck chief stopped the agent at an entry it couldn't
+/// read. The docking station closes the trajectory soon after, or at once when
+/// someone writes.
+final noticeOfAgentStopped = _ends(
+  "Something in this conversation couldn't be read, so the agent stopped and "
+  'its work here was closed. To start again, send the agent a new message (in '
+  "a group, mention it). If that's a problem, contact an admin.",
+);
+
 /// [sentence], after which no reply is coming.
 RefusalNotice _ends(String sentence) => RefusalNotice(
   sentence: PostText.parse(sentence)!, // our own words, never blank
