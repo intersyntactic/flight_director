@@ -569,14 +569,19 @@ final class _Asking {
 
   /// Where the trajectory's posts go.
   final PostEndpoint to;
-  final _rulesFrom = <TrajectoryId, RulesVersion>{};
-  var _rulesRead = 0;
+
+  /// The trajectories whose start tells [allRead] how far the service read.
+  final _marks = <TrajectoryId>{};
+  final _marksRead = <TrajectoryId>{};
   late TrajectoryId trajectory;
   late MissionId mission;
   late ObjectId _head;
   late EntryId _assigned;
   var _starts = 0;
   var _stops = 0;
+
+  /// Whether the service starts with no rules but those [logRules] logs.
+  var rulesOnlyFromLogbook = false;
 
   /// Whether reading the rules for a notice throws.
   var noticeRulesThrow = false;
@@ -593,8 +598,8 @@ final class _Asking {
   Future<void>? _service;
 
   void start() {
-    final grants = _grants = GrantsReaches(agency: testAgency)
-      ..noteRulesVersion(rules);
+    final grants = _grants = GrantsReaches(agency: testAgency);
+    if (!rulesOnlyFromLogbook) grants.noteRulesVersion(rules);
     final writer = FlightDirectorEntryWriter(logbook);
     final drain = _drain = StreamController<void>();
     _service = runFlightDirectorService(
@@ -623,10 +628,7 @@ final class _Asking {
       now: () => clock.now,
       startTimer: clock.start,
       onTrajectoryStarted: (trajectory, at, makeup, admission) {
-        if (_rulesFrom[trajectory] case final rules?) {
-          grants.noteRulesVersion(rules);
-          _rulesRead++;
-        }
+        if (_marks.contains(trajectory)) _marksRead.add(trajectory);
         grants.noteTrajectoryStart(
           trajectory,
           at: at,
@@ -634,6 +636,7 @@ final class _Asking {
           admission: admission,
         );
       },
+      onRulesVersion: grants.noteRulesVersion,
       agency: testAgency,
       modelDriversByAccount: const {},
       onRead: grants.onRead,
@@ -657,25 +660,30 @@ final class _Asking {
   /// The newest rules version can't be read.
   void noRulesInForce() => _grants!.noteRulesVersion(null);
 
-  /// [to] is in force from here in the logbook on, after a restart too. A
-  /// rules file can hold no card row yet, so another trajectory's start
-  /// stands in for the entry.
-  void logRules(RulesVersion to) {
-    final started = admittedStartingTrajectory(
-      delivery: 'rules ${_rulesFrom.length}',
-      address: 'teams:19:rules',
+  /// A rules file holding [to] is in force from here in the logbook on, after
+  /// a restart too. Returns its entry.
+  EntryId logRules(RulesVersion to) {
+    final entry = logbookEntry(
+      Kind.parse('rules-version')!,
+      null,
+      jsonBody(to.rules.toJson()),
     );
-    _rulesFrom[started.trajectory] = to;
-    logbook.keep(started.entry);
+    logbook.keep(entry);
+    return entry.entryId;
   }
 
   /// Waits until the service has read everything in the logbook.
   Future<void> allRead() async {
-    final before = _rulesRead;
-    logRules(rules);
+    final mark = admittedStartingTrajectory(
+      delivery: 'mark ${_marks.length}',
+      address: 'teams:19:marks',
+    );
+    _marks.add(mark.trajectory);
+    _marksRead.remove(mark.trajectory);
+    logbook.keep(mark.entry);
     await _eventually(
       'the last entry read',
-      () => _rulesRead > before ? _rulesRead : null,
+      () => _marksRead.contains(mark.trajectory) ? mark : null,
     );
   }
 
@@ -1383,7 +1391,11 @@ void main() {
       final card = await asking.asked();
       asking.press(card.secrets.approve);
       await asking.cardEnd();
-      asking.rulesBecome(_rules(resultRoom: 5));
+      asking.rulesBecome(_rules(mostBytes: 200));
+      expect(
+        await asking.decide(_changeA, ProposedForAnIntent.at(1, 0, 0)),
+        _deniedSaying('too long to show whole'),
+      );
       expect(await change(card.card), changesItToSay('Approved by Hart'));
     });
 
@@ -1493,10 +1505,10 @@ void main() {
       begin();
       final denied = asking.propose(_changeA, _first);
       expect(await asking.decisionOn(denied), _waitsOnHart);
-      asking.rulesBecome(_rules(resultRoom: _longestResult - 1));
+      asking.rulesBecome(_rules(mostBytes: 590));
       expect(
         await asking.decisionOn(asking.proposeCard(denied)),
-        _deniedSaying('an answer would not fit'),
+        _deniedSaying('too long to show whole'),
       );
     });
 
@@ -1535,14 +1547,6 @@ void main() {
       );
     });
 
-    test('an answer would not fit on the card afterwards', () async {
-      begin(rules: _rules(resultRoom: _longestResult - 1));
-      expect(
-        await asking.decide(_changeA, _first),
-        _deniedSaying('an answer would not fit'),
-      );
-    });
-
     test("the changed card would not fit with its message's id in "
         'it', () async {
       // One byte short of room for the longest id, then just enough.
@@ -1557,15 +1561,20 @@ void main() {
 
     test('a name of many words would not fit once its spaces are '
         'escaped', () async {
-      // Room for a name of one word, with the two spaces before it escaped.
-      final room = _longestResult + 2 * ('&nbsp;'.length - 1);
-      begin(
-        rules: _rules(resultRoom: room, escapes: {' ': '&nbsp;'}),
+      // One byte short of room for the name with the most words, then just
+      // enough.
+      RulesVersion holding(int mostBytes) => _rules(
+        resultRoom: 500,
+        mostBytes: mostBytes,
+        escapes: {' ': '&nbsp;'},
       );
+      begin(rules: holding(814));
       expect(
         await asking.decide(_changeA, _first),
-        _deniedSaying('an answer would not fit'),
+        _deniedSaying('too long to show whole'),
       );
+      begin(rules: holding(815));
+      expect(await asking.decide(_changeA, _first), _waitsOnHart);
     });
 
     test("the conversation's id could not go in the address that changes a "
@@ -1780,6 +1789,28 @@ void main() {
         _deniedSaying('no longer what its approval card showed'),
       );
     });
+  });
+
+  test('a rules file with a card row and a notice row is enough for both, '
+      'after a restart too', () async {
+    asking = _Asking()..rulesOnlyFromLogbook = true;
+    addTearDown(asking.stop);
+    final file = asking.logRules(
+      _rules(told: RefusalsTold.replies, mostNotices: 1),
+    );
+    asking.start();
+    final card = await asking.asked();
+    asking.press(card.secrets.approve);
+    await asking.cardEnd();
+    await asking.restart();
+    expect(await asking.decide(_changeA, _again(0)), _allowedOn(approval()));
+    final (_, notice) = await asking.noticeAnswer(asking.agentStops());
+    expect(
+      notice,
+      isA<RefusalNoticePermission>()
+          .having((n) => n.by.rule, 'row', _row('may-tell'))
+          .having((n) => n.by.rules, 'rules', file),
+    );
   });
 
   group('a notice', () {

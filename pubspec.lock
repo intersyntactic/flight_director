@@ -201,8 +201,8 @@ packages:
     dependency: "direct overridden"
     description:
       path: "."
-      ref: d9c932c83a25792f917e002218494a51a7f745a5
-      resolved-ref: d9c932c83a25792f917e002218494a51a7f745a5
+      ref: a75aad9ada92d1fca97a204243fbebd409263aaf
+      resolved-ref: a75aad9ada92d1fca97a204243fbebd409263aaf
       url: "https://github.com/intersyntactic/conversation_vocabulary"
     source: git
     version: "0.17.0"
@@ -264,8 +264,8 @@ packages:
     dependency: "direct overridden"
     description:
       path: "."
-      ref: fcb7f82ad92fafd4d5349d3cee846a31f778b37e
-      resolved-ref: fcb7f82ad92fafd4d5349d3cee846a31f778b37e
+      ref: "1c3453eef01d7698f0685846b8447ca32774a280"
+      resolved-ref: "1c3453eef01d7698f0685846b8447ca32774a280"
       url: "https://github.com/intersyntactic/flight_rules"
     source: git
     version: "0.34.0"
