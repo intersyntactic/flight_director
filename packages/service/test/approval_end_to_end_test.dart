@@ -2248,7 +2248,7 @@ void main() {
             await answerTo(asking.agentStops()),
             tellsNobody(NoNoticeBecause.noRow),
           );
-          asking.rulesBecome(_rules(posts: false, mostNotices: 1));
+          begin(rules: _rules(posts: false, mostNotices: 1));
           expect(await asking.notice(refusedReply()), tells(notAllowed));
           expect(await answerTo(asking.agentStops()), limitReached);
         },
@@ -2290,6 +2290,29 @@ void main() {
         await asking.restart();
         expect(await answerTo(stop), closed);
       });
+
+      for (final restarted in [false, true]) {
+        final after = restarted ? ', after a restart' : '';
+
+        test('is followed by nothing more from it$after', () async {
+          begin(rules: _rules(needsOkay: false));
+          final held = asking.propose(_post, ProposedForThePost.at(0, 0));
+          await asking._eventually('a drawing request', asking.drawingAsked);
+          expect(await answerTo(asking.agentStops()), stopped);
+          if (restarted) await asking.restart();
+          await asking.drawn();
+          final refused = _deniedSaying('its agent was stopped');
+          expect(await asking.decisionOn(held), refused);
+          expect(await asking.decide(_changeA, _first), refused);
+          asking
+            ..close()
+            .._startTrajectory();
+          expect(
+            await asking.decide(_changeA, _first),
+            isA<AllowedWebRequests>(),
+          );
+        });
+      }
 
       test('needs the entry to name the trajectory it is on', () async {
         begin();

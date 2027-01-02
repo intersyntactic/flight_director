@@ -153,6 +153,11 @@ final class RefusalNotices {
         _AgentStop();
   }
 
+  /// Whether the deck chief stopped [trajectory]'s agent, and it hasn't closed
+  /// since.
+  bool wasAgentStopped(TrajectoryId trajectory) =>
+      _on[trajectory]?.stop != null;
+
   /// This service just wrote [decision], and will read it back.
   void wrote(RefusalNoticeDecision decision) {
     if (_permitted(decision) case final conversation?) {

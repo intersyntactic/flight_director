@@ -89,7 +89,8 @@ before both is held until they do, or refused once the trajectory closes.
   waits on the answer.
 - A `trajectory-stopped-at-unreadable-entry` entry, the deck chief's, asks for
   the conversation to be told that its **agent was stopped** and its work
-  closed. It is answered the same way, once for each trajectory. The docking
+  closed. It is answered the same way, once for each trajectory, and nothing
+  more the agent proposed there is let through. The docking
   station closes the trajectory 30 seconds later, or at once when someone
   writes, and after that nobody is told.
 - A **call-settings choice** is judged against the newest rules version,

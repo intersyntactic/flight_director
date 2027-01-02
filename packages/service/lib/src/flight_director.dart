@@ -1774,6 +1774,34 @@ Future<void> runFlightDirectorService({
     return trajectories[id] = Trajectory(id: id, writer: writer, suit: suit);
   }
 
+  // [proposal]'s refusal because [why], whatever it proposes; null when
+  // deciding it throws.
+  FlightDirectorDecisionOnAction? refusedWhateverItIs(
+    EntryId id,
+    ProposalToDecide proposal,
+    String why,
+  ) {
+    final refusal = Refuse(RefusedByRules(why));
+    return orNullIfItThrows(
+      id,
+      () => proposal.decided(
+        agency: agency,
+        validUntil: now().toUtc(),
+        blocked: const <BlockingEntry>{},
+        modelDriverOf: (account) => modelDriversByAccount[account],
+        onRead: (_) => refusal,
+        onWrite: (_) => refusal,
+        onRun: (_) => refusal,
+        onWebRequests: (_) => refusal,
+        onFetch: (_) => refusal,
+        onModelCall: (_) => refusal,
+        onPost: (_) => refusal,
+        onApprovalCard: (_) => refusal,
+        onClosedCardChange: (_) => refusal,
+      ),
+    );
+  }
+
   // Decides [entry]. A post is ruled on by [postRuling] when it is given,
   // and by [rulingOnPost] otherwise.
   Future<void> consider(_Buffered entry, {PostRuling? postRuling}) async {
@@ -1806,8 +1834,14 @@ Future<void> runFlightDirectorService({
         say('${notAProposal.id.hex}: proposal unreadable: ${notAProposal.why}');
         await writeRefusal(notAProposal.refused());
       case final ProposalToDecide proposal:
+        // Nobody is left to hear what came of it, and people are told that the
+        // agent stopped.
+        const stoppedAgent = 'its agent was stopped';
+        final agentStopped = notices.wasAgentStopped(entry.trajectory);
         final PostRuling ruledOnPost;
-        if (proposal.action case final PostAction action) {
+        if (agentStopped) {
+          ruledOnPost = const Refuse(RefusedByRules(stoppedAgent));
+        } else if (proposal.action case final PostAction action) {
           final ruling =
               postRuling ?? await rulingOnPost(entry, action, proposal.place);
           if (ruling == null) {
@@ -1823,6 +1857,9 @@ Future<void> runFlightDirectorService({
         // The decision on it, with any okay it needs taken into account, or
         // [asIfOkayed], as it would be once someone gave that okay.
         FlightDirectorDecisionOnAction? decide({bool asIfOkayed = false}) {
+          if (agentStopped) {
+            return refusedWhateverItIs(entry.id, proposal, stoppedAgent);
+          }
           R settled<R>(Ruled<R> ruled, R Function(Refuse refusal) refused) {
             if (asIfOkayed) {
               if (ruled case RuledOnceOkayed(
@@ -1968,24 +2005,7 @@ Future<void> runFlightDirectorService({
             // The logbook keeps a deny where an allow can't attach, so the
             // loop waiting on this proposal is answered by one, with the
             // reason.
-            final denied = orNullIfItThrows(
-              entry.id,
-              () => proposal.decided(
-                agency: agency,
-                validUntil: now().toUtc(),
-                blocked: const <BlockingEntry>{},
-                modelDriverOf: (account) => modelDriversByAccount[account],
-                onRead: (_) => Refuse(RefusedByRules(why)),
-                onWrite: (_) => Refuse(RefusedByRules(why)),
-                onRun: (_) => Refuse(RefusedByRules(why)),
-                onWebRequests: (_) => Refuse(RefusedByRules(why)),
-                onFetch: (_) => Refuse(RefusedByRules(why)),
-                onModelCall: (_) => Refuse(RefusedByRules(why)),
-                onPost: (_) => Refuse(RefusedByRules(why)),
-                onApprovalCard: (_) => Refuse(RefusedByRules(why)),
-                onClosedCardChange: (_) => Refuse(RefusedByRules(why)),
-              ),
-            );
+            final denied = refusedWhateverItIs(entry.id, proposal, why);
             final deniedWritten = switch (denied) {
               null => const DecisionRefused(DecisionNotKept.bytesRefused),
               final denied => await trajectory.consider(denied),
