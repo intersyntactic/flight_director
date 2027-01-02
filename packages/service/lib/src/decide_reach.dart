@@ -524,10 +524,7 @@ Ruled<WebRequestsRuling> _grantEachWebRequest(
 EntryId? _builtOutcomeOf(
   BuiltFile file,
   Map<(ObjectId, MediaType), EntryId> builtFiles,
-) => switch (MediaType.parse(file.contentType.value)) {
-  null => null,
-  final type => builtFiles[(file.sha256, type)],
-};
+) => builtFiles[(file.sha256, file.contentType)];
 
 /// The lookups are given [fetch]'s own resolved path, the one the grant
 /// binds and the driver sends, so what is checked is what goes out.

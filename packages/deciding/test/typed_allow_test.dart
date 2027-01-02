@@ -21,6 +21,7 @@ import 'package:is_logbook_vocabulary/is_logbook_vocabulary.dart'
         DriverName,
         Kind,
         SenderWritableKind;
+import 'package:is_media_type/is_media_type.dart' show MediaType;
 import 'package:is_outcome_vocabulary/is_outcome_vocabulary.dart';
 import 'package:is_trajectory_os_user_vocabulary/is_trajectory_os_user_vocabulary.dart'
     show Agency, FileDriverUser, NumberedSuit, OneUser, ProgramDriverUser, Suit;
@@ -1135,7 +1136,7 @@ void main() {
     method: ChangingMethod.post,
     path: conversation,
     account: hart,
-    body: TextRequestBody.of(teamsMessageOf('hi'), ContentType.json)!,
+    body: TextRequestBody.of(teamsMessageOf('hi'), MediaType.json)!,
     keep: BodyToKeep.bytes,
   );
 

@@ -33,6 +33,7 @@ import 'package:is_conversation_vocabulary/is_conversation_vocabulary.dart'
     show
         AnswerToDrawingRequest,
         ApprovalCardGrant,
+        DrawingTookTooLong,
         DrawnPost,
         OrdinaryPostShape,
         PlatformName,
@@ -551,7 +552,7 @@ PostRuling _rulingOnAnswer(
 
 /// Why a connector's refusal [why] to draw a post in [shape] denies it. A
 /// count that isn't over [shape]'s limit is a connector's fault, not the
-/// post's.
+/// post's. So is a drawing that took too long: its limit is only shown.
 DenialReason _denialFor(WhyNotDrawn why, OrdinaryPostShape shape) =>
     switch (why) {
       TooManyMessages(:final messages) =>
@@ -563,6 +564,8 @@ DenialReason _denialFor(WhyNotDrawn why, OrdinaryPostShape shape) =>
       TooLong(:final length, :final most) =>
         PostTooLong.of(length: length, limit: most) ??
             const DrawingDoesNotFitShape(),
+      DrawingTookTooLong(:final limit) =>
+        PostDrawingTookTooLong.of(limit) ?? const DrawingDoesNotFitShape(),
       UnknownShape() => ShapeNotDrawnByConnector(shape.id),
     };
 

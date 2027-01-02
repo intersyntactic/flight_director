@@ -31,6 +31,7 @@ dependencies:
   is_web_request_vocabulary: ^0.15.0
 
 dev_dependencies:
+  is_media_type: ^0.1.0
   analyzer: ^14.7.0
   is_web_address_vocabulary: ^0.4.2
   lints: ^6.1.0

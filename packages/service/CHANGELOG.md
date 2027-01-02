@@ -38,6 +38,9 @@
   `runFlightDirectorService` takes `onRefusalNotice` and
   `writeRefusalNoticeDecision`. The rules' notice row, setting and limit for
   each place apply.
+- A post whose connector took too long to lay it out is denied as
+  `PostDrawingTookTooLong`: the agent is told that the program was too slow,
+  not that its post is too long.
 - On the r5 vocabularies, among them rules table format v6. A person's
   verdict on an approval card answers it.
 

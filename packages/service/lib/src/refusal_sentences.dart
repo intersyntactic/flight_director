@@ -24,7 +24,7 @@ RefusalNotice? noticeOfReplyNotSent(DenialReason? why) => switch (why) {
     "The agent's reply wasn't sent, because it couldn't be laid out for this "
     'app.',
   ),
-  NoRulesEntry() || UnreadableRules() => _ends(
+  NoRulesEntry() || UnreadableRules() || PostDrawingTookTooLong() => _ends(
     "The agent's reply wasn't sent, because something went wrong on our side.",
   ),
   // Free text, or a reason no reply is refused for: only what is always true.

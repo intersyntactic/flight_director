@@ -8,6 +8,7 @@ import 'package:is_conversation_vocabulary/is_conversation_vocabulary.dart';
 import 'package:is_file_request_vocabulary/is_file_request_vocabulary.dart'
     show FileText;
 import 'package:is_flight_director_service/src/action_on_card.dart';
+import 'package:is_media_type/is_media_type.dart' show MediaType;
 import 'package:is_program_request_vocabulary/is_program_request_vocabulary.dart';
 import 'package:is_relative_path_vocabulary/is_relative_path_vocabulary.dart';
 import 'package:is_web_address_vocabulary/is_web_address_vocabulary.dart'
@@ -19,7 +20,7 @@ import 'fake_ids.dart';
 
 final _site = Origin.parse('https://api.example')!;
 final _bot = Account.parse('enspyr-bot')!;
-final _json = ContentType.parse('application/json')!;
+final _json = MediaType.parse('application/json')!;
 final _file = ObjectId.of(utf8.encode('a file'));
 PostEndpoint _chat(String id) => PostEndpoint.of(PlatformName.parse('teams')!, {
   PinName.parse('conversation')!: id,

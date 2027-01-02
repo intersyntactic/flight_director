@@ -11,6 +11,7 @@ import 'package:is_conversation_vocabulary/is_conversation_vocabulary.dart';
 import 'package:is_flight_rules/is_flight_rules.dart'
     show AllowedByPerson, AllowedByRow, TrajectoryAddress;
 import 'package:is_logbook_vocabulary/is_logbook_vocabulary.dart';
+import 'package:is_media_type/is_media_type.dart' show MediaType;
 import 'package:is_model_vocabulary/is_model_vocabulary.dart'
     show ModelAndAccount, ModelName;
 import 'package:is_node_vocabulary/is_node_vocabulary.dart';
@@ -166,7 +167,7 @@ ProposedRequest teamsPost(String text) => ProposedRequest.change(
   method: ChangingMethod.post,
   path: conversation,
   account: hart,
-  body: TextRequestBody.of(teamsMessageOf(text), ContentType.json)!,
+  body: TextRequestBody.of(teamsMessageOf(text), MediaType.json)!,
 );
 
 /// The text a request sends; fails the test for a built file, which has none.
