@@ -171,13 +171,6 @@ Allow<Object> _allowFromJson(
                 'by',
               });
               final request = decodeProposedRequest(one.value('request'));
-              // A built file is granted only by a createFromBuiltFile row,
-              // which answers PUT alone.
-              if (sends && request.method.changing != ChangingMethod.put) {
-                throw FormatException(
-                  '$path.request.method: a built file is sent only by PUT',
-                );
-              }
               final keeps = decodeResponseBodyRule(one.value('keeps'));
               if (!keeps.pairsWith(request.keep)) {
                 throw FormatException(
@@ -189,9 +182,10 @@ Allow<Object> _allowFromJson(
                 rule: decodeRedirectRule(one.value('redirects')),
                 keeps: keeps,
                 sendsBuiltFile: sends
-                    ? _sendsBuiltFileFromJson(
+                    ? _consentAndSuitFromJson(
                         one.raw('sendsBuiltFile'),
                         '$path.sendsBuiltFile',
+                        decodeSendsBuiltFile,
                       )
                     : null,
                 by: _rowOrPersonRequired(one.value('by'), '$path.by'),
@@ -231,17 +225,15 @@ Allow<Object> _allowFromJson(
             'by',
             'reliedOn',
           });
-          final (:mostBytes, :suit) = _fileGrantFromJson(
+          final (:consent, :suit) = _consentAndSuitFromJson(
             json.raw('savesToFile'),
             '$at.savesToFile',
+            decodeSavesBodyToFile,
           );
           granted = GrantedFetch.savingToFile(
             fetch,
             redirects,
-            SavesBodyToFile.upTo(mostBytes) ??
-                (throw FormatException(
-                  '$at.savesToFile.mostBytes: not a cap of 1 to 16 MiB',
-                )),
+            consent,
             suit,
             by,
           );
@@ -384,41 +376,26 @@ T _at<T>(String field, T Function() read) {
   }
 }
 
-/// [json] as an object at [field], for a value a codec hands over
-/// undecoded.
-/// A file grant as an allow writes it: the row's cap, `mostBytes`, and the
-/// numbered suit whose files it saves or sends, `suit`.
-({int mostBytes, NumberedSuit suit}) _fileGrantFromJson(
+/// A file grant as an allow writes it: the row's `consent`, whole as its own
+/// type writes it and [consent] reads it, and the numbered suit whose files
+/// it saves or sends, `suit`.
+({C consent, NumberedSuit suit}) _consentAndSuitFromJson<C>(
   Object? raw,
   String field,
+  C Function(JsonValue json) consent,
 ) => _at(field, () {
   final json = _object(field, raw);
-  _exactly(field, json, const {'mostBytes', 'suit'});
+  _exactly(field, json, const {'consent', 'suit'});
   return (
-    mostBytes: switch (json.raw('mostBytes')) {
-      final int most => most,
-      _ => throw FormatException('$field.mostBytes: not a whole number'),
-    },
+    consent: consent(json.value('consent')),
     suit:
         NumberedSuit.parse(json.string('suit')) ??
         (throw FormatException('$field.suit: not a numbered suit')),
   );
 });
 
-/// A built file's send as an allow writes it, as [_fileGrantFromJson] reads.
-({SendsBuiltFile consent, NumberedSuit suit}) _sendsBuiltFileFromJson(
-  Object? raw,
-  String field,
-) {
-  final (:mostBytes, :suit) = _fileGrantFromJson(raw, field);
-  return (
-    consent:
-        SendsBuiltFile.upTo(mostBytes) ??
-        (throw FormatException('$field.mostBytes: not a cap of 1 to 16 MiB')),
-    suit: suit,
-  );
-}
-
+/// [json] as an object at [field], for a value a codec hands over
+/// undecoded.
 JsonObject _object(String field, Object? json) =>
     JsonObject.parse(json) ?? (throw FormatException('$field: not an object'));
 

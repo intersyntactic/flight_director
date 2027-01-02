@@ -428,8 +428,8 @@ final class GrantedWebRequests {
 
   /// [asked], each request bound to its rule; null when they aren't
   /// [ChangingRequests] or one is refused: by [GrantedRequest.under], or,
-  /// for one with [sendsBuiltFile], the row's cap on the file and the
-  /// numbered suit whose built files it may send, by
+  /// for one with [sendsBuiltFile], the row's consent, its cap and its method,
+  /// and the numbered suit whose built files it may send, by
   /// [GrantedRequest.sendingBuiltFile]. The one way a grant is made, from a
   /// ruling or from the logbook.
   static GrantedWebRequests? of(

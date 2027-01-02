@@ -33,6 +33,9 @@
   `FlightDirectorAllowedCallSettingsChoice.row` and `CallGoesAsChoice.row`
   are `rows`, written in order. `AllowedModelCall.by` and
   `CallSettingsGranted.allowedBy` are gone.
+- **Breaking:** an allow to send a built file, or to save a fetch to a file,
+  holds the row's consent whole, as `consent`, beside `suit`. A built file's
+  consent names the one method it may be sent by, which need not be PUT.
 - `DrawingRequest` asks a platform's connector to lay out a post before
   anything is decided. Each platform has its own kinds,
   `drawing-request.<platform>` and `answer-to-drawing-request.<platform>`;

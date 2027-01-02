@@ -41,7 +41,7 @@ dependency_overrides:
   is_flight_rules:
     git:
       url: https://github.com/intersyntactic/flight_rules
-      ref: 39e51ccc6fcaaea11e39df8d247665ad87971cf9
+      ref: 261dbb878acf9da3eca699d9a9907e8565bc3c1f
   is_tool_call_handler:
     git:
       url: https://github.com/intersyntactic/tool_call_handler
@@ -107,7 +107,7 @@ dependency_overrides:
   is_web_request_vocabulary:
     git:
       url: https://github.com/intersyntactic/web_request_vocabulary
-      ref: bdf5304669da0557a9739491f8c21e6bda14ff37
+      ref: 710d0d66abfe59d36fa2f5ff271d68a67cb99fbc
   is_program_request_vocabulary:
     git:
       url: https://github.com/intersyntactic/program_request_vocabulary
