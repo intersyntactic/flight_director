@@ -1,6 +1,7 @@
-/// Telling a conversation that a reply wasn't sent, or that a model call
-/// brought back no answer, across every trajectory: what came to nothing, and
-/// what to answer an entry that asks for a notice about it. Everything here is
+/// Telling a conversation that a reply wasn't sent, that a model call brought
+/// back no answer, or that its agent was stopped, across every trajectory:
+/// what came to nothing, and what to answer an entry that asks for a notice
+/// about it. Everything here is
 /// worked out from logbook entries, in logbook order, so a restart comes back
 /// to the same answers.
 library;
@@ -67,7 +68,10 @@ final class RefusalNotices {
   final _answered = <EntryId>{};
 
   /// What each entry asking for a notice is about.
-  final _askedAbout = <EntryId, _ReplyOrModelCall>{};
+  final _askedAbout = <EntryId, _HasANotice>{};
+
+  /// The trajectories that closed, where nothing more goes out.
+  final _closed = <TrajectoryId>{};
 
   /// The notices allowed in each conversation since a person last wrote
   /// there, by the entry that asked, without those that were never posted.
@@ -141,6 +145,14 @@ final class RefusalNotices {
     }
   }
 
+  /// The deck chief stopped [trajectory]'s agent, as its entry [entry] says,
+  /// which asks for a notice. However often it says so, there is one notice.
+  void agentStopped(EntryId entry, {required TrajectoryId trajectory}) {
+    if (_closed.contains(trajectory)) return;
+    _askedAbout[entry] = _on.putIfAbsent(trajectory, _OnTrajectory.new).stop ??=
+        _AgentStop();
+  }
+
   /// This service just wrote [decision], and will read it back.
   void wrote(RefusalNoticeDecision decision) {
     if (_permitted(decision) case final conversation?) {
@@ -193,33 +205,39 @@ final class RefusalNotices {
   }) {
     NoRefusalNotice none(NoNoticeBecause because) =>
         NoRefusalNotice(asked, because: because);
-    final about = _askedAbout[asked];
-    if (about == null || !about.cameToNothing) {
-      return none(NoNoticeBecause.nothingToTell);
+    if (_closed.contains(trajectory)) {
+      return none(NoNoticeBecause.trajectoryClosed);
     }
+    final about = _askedAbout[asked];
+    if (about == null) return none(NoNoticeBecause.nothingToTell);
     if (about.toldBy != null) return none(NoNoticeBecause.alreadyTold);
-    final denied = about.proposals.values.last.denied;
     final RefusalNotice? notice;
-    if (!about.isReply) {
-      notice = noticeOfModelCallFailed(denied);
-    } else {
-      switch (toldByCard(trajectory, about.proposals.keys)) {
-        case ToldByCard.cardTells:
-          return none(NoNoticeBecause.shownAnotherWay);
-        case ToldByCard.noCard || ToldByCard.onlyThatItWasApproved
-            when denied is WaitsOnPerson:
-          // Its card, or the proposal after its approval, is still to come.
-          return none(NoNoticeBecause.nothingToTell);
-        case ToldByCard.noCard ||
-            ToldByCard.onlyThatItWasApproved ||
-            ToldByCard.cardNotPosted:
-          notice = noticeOfReplyNotSent(denied);
-        case ToldByCard.cardMayShowInPart:
-          // People may see the request, so the notice can't say it isn't there.
-          notice = noticeOfReplyNotSent(
-            denied is WaitsOnPerson ? null : denied,
-          );
-      }
+    switch (about) {
+      case _AgentStop():
+        notice = noticeOfAgentStopped;
+      case _ReplyOrModelCall(cameToNothing: false):
+        return none(NoNoticeBecause.nothingToTell);
+      case _ReplyOrModelCall(isReply: false, :final denied):
+        notice = noticeOfModelCallFailed(denied);
+      case _ReplyOrModelCall(:final denied, :final proposals):
+        switch (toldByCard(trajectory, proposals.keys)) {
+          case ToldByCard.cardTells:
+            return none(NoNoticeBecause.shownAnotherWay);
+          case ToldByCard.noCard || ToldByCard.onlyThatItWasApproved
+              when denied is WaitsOnPerson:
+            // Its card, or the proposal after its approval, is still to come.
+            return none(NoNoticeBecause.nothingToTell);
+          case ToldByCard.noCard ||
+              ToldByCard.onlyThatItWasApproved ||
+              ToldByCard.cardNotPosted:
+            notice = noticeOfReplyNotSent(denied);
+          case ToldByCard.cardMayShowInPart:
+            // People may see the request, so the notice can't say it isn't
+            // there.
+            notice = noticeOfReplyNotSent(
+              denied is WaitsOnPerson ? null : denied,
+            );
+        }
     }
     if (notice == null) return none(NoNoticeBecause.shownAnotherWay);
     final rules = rulesFor(trajectory);
@@ -262,9 +280,10 @@ final class RefusalNotices {
   /// Nothing more goes out on [trajectory]. Its notices still count in its
   /// conversation.
   void trajectoryClosed(TrajectoryId trajectory) {
+    _closed.add(trajectory);
     final on = _on.remove(trajectory);
     if (on == null) return;
-    final closed = {...on.of.values};
+    final closed = <_HasANotice>{...on.of.values, ?on.stop};
     _askedAbout.removeWhere((_, about) => closed.contains(about));
   }
 }
@@ -275,11 +294,24 @@ final class _OnTrajectory {
 
   /// The same ones, by every proposal of each.
   final of = <EntryId, _ReplyOrModelCall>{};
+
+  /// That its agent was stopped; null while it wasn't.
+  _AgentStop? stop;
 }
+
+/// Something people are told of once.
+sealed class _HasANotice {
+  /// The entry that asked for the notice about it, once one is allowed and
+  /// unless that was never posted.
+  EntryId? toldBy;
+}
+
+/// The deck chief stopped the trajectory's agent.
+final class _AgentStop extends _HasANotice {}
 
 /// One reply, which is proposed again once someone answers its approval card,
 /// or one model call.
-final class _ReplyOrModelCall {
+final class _ReplyOrModelCall extends _HasANotice {
   _ReplyOrModelCall({required this.isReply});
 
   final bool isReply;
@@ -287,9 +319,9 @@ final class _ReplyOrModelCall {
   /// Every proposal of it, in logbook order.
   final proposals = <EntryId, _Proposal>{};
 
-  /// The entry that asked for the notice about it, once one is allowed and
-  /// unless that was never posted.
-  EntryId? toldBy;
+  /// Why its latest proposal was denied; null when it wasn't, or not by the
+  /// rules.
+  DenialReason? get denied => proposals.values.last.denied;
 
   /// Whether every proposal of it ended with nothing sent, or no answer.
   bool get cameToNothing => proposals.values.every((p) => p.cameToNothing);

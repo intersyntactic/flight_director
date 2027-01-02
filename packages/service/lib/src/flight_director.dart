@@ -44,7 +44,7 @@ import 'package:is_conversation_vocabulary/is_conversation_vocabulary.dart'
         WhyNotDrawn,
         decodePostedMessage;
 import 'package:is_deck_chief_entries/is_deck_chief_entries.dart'
-    show UsersAssignedToTrajectory;
+    show TrajectoryStoppedAtUnreadableEntry, UsersAssignedToTrajectory;
 import 'package:is_docking_station_entries/is_docking_station_entries.dart'
     show DockingStationEntryKind, MessageSaidAdmitted, decodeDecision;
 import 'package:is_relayed_event_vocabulary/is_relayed_event_vocabulary.dart'
@@ -62,6 +62,7 @@ import 'package:is_docking_station_entries/trajectory_followers.dart'
         TrajectoryClosedRead,
         TrajectoryStarts,
         UnreadableForTrajectoryFollowers,
+        UnreadableTrajectoryClose,
         VerdictGoesOnTrajectory,
         readForTrajectoryFollowers;
 import 'package:is_driver_unit_take_loop/is_driver_unit_take_loop.dart'
@@ -853,6 +854,7 @@ final _refusedCallSettingsChoiceKind =
     FlightDirectorRefusedCallSettingsChoice.kind;
 final _approvalCardClosedKind = ApprovalCardClosed.kind;
 final _refusalNoticeAskedKind = RefusalNoticeAsked.kind;
+final _agentStoppedKind = TrajectoryStoppedAtUnreadableEntry.kind;
 final _servingKind = Kind.driverProcessServing;
 final _stoppedKind = Kind.driverProcessStopped;
 final _modelRequestKind = ModelRequestFromPieces.kind;
@@ -881,6 +883,7 @@ final kindsTheFlightDirectorReads = {
   _modelRequestPieceKind,
   _approvalCardClosedKind,
   _refusalNoticeAskedKind,
+  _agentStoppedKind,
 };
 
 /// [kindsTheFlightDirectorReads], and the kind each of [platforms]'
@@ -2362,8 +2365,11 @@ Future<void> runFlightDirectorService({
           )) {
             TrajectoryClosedRead<TrajectoryMakeup, RulesTable>(
               trajectory: final trajectory,
-            ) =>
-              trajectory,
+            ) ||
+            // It closed, whatever else of the entry can't be read.
+            UnreadableTrajectoryClose<TrajectoryMakeup, RulesTable>(
+              trajectory: final trajectory,
+            ) => trajectory,
             TrajectoryStarts<TrajectoryMakeup, RulesTable>() ||
             EventGoesOnTrajectory<TrajectoryMakeup, RulesTable>() ||
             VerdictGoesOnTrajectory<TrajectoryMakeup, RulesTable>() ||
@@ -2774,6 +2780,23 @@ Future<void> runFlightDirectorService({
             say(line);
             await writeLogbookEntry(line);
           } else if (caughtUp) {
+            await answerNoticeAsked(entryId, trajectory: trajectory);
+          } else {
+            noticesAsked.add((asked: entryId, trajectory: trajectory));
+          }
+
+        case Entry(:final id, :final kind, :final entryId, :final body)
+            when kind == _agentStoppedKind:
+          final trajectory = entryIndex.trajectoryOf(id);
+          final stopped = TrajectoryStoppedAtUnreadableEntry.parse(body);
+          if (trajectory == null || stopped?.trajectory != trajectory) {
+            final line = '${id.hex}: not an entry saying its agent was stopped';
+            say(line);
+            await writeLogbookEntry(line);
+            break;
+          }
+          notices.agentStopped(entryId, trajectory: trajectory);
+          if (caughtUp) {
             await answerNoticeAsked(entryId, trajectory: trajectory);
           } else {
             noticesAsked.add((asked: entryId, trajectory: trajectory));

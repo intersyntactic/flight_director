@@ -87,6 +87,11 @@ before both is held until they do, or refused once the trajectory closes.
   a card about it is let out. The limit counts by conversation, from a person's
   last message there, and leaves out a notice that was never posted. Nothing
   waits on the answer.
+- A `trajectory-stopped-at-unreadable-entry` entry, the deck chief's, asks for
+  the conversation to be told that its **agent was stopped** and its work
+  closed. It is answered the same way, once for each trajectory. The docking
+  station closes the trajectory 30 seconds later, or at once when someone
+  writes, and after that nobody is told.
 - A **call-settings choice** is judged against the newest rules version,
   for the trajectory its event was admitted onto (named by the event's
   own entry).

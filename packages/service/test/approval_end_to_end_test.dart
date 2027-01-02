@@ -14,11 +14,15 @@ import 'package:is_action_vocabulary/is_action_vocabulary.dart';
 import 'package:is_agent_loop_entries/is_agent_loop_entries.dart';
 import 'package:is_content_id/is_content_id.dart' show ObjectId;
 import 'package:is_conversation_vocabulary/is_conversation_vocabulary.dart';
+import 'package:is_deck_chief_entries/is_deck_chief_entries.dart'
+    show TrajectoryStoppedAtUnreadableEntry;
 import 'package:is_docking_station_entries/is_docking_station_entries.dart'
     show
         OperatorName,
         SaidOnTrajectory,
         ShownMessageJudgedOnTrajectory,
+        TrajectoryClosed,
+        TrajectoryClosedBecauseDeckChiefStoppedOrRefusedIt,
         TrajectoryClosedByOperator,
         encodeDecision;
 import 'package:is_driver_unit_take_loop/is_driver_unit_take_loop.dart'
@@ -29,7 +33,7 @@ import 'package:is_flight_rules/is_flight_rules.dart';
 import 'package:is_logbook_client/is_logbook_client.dart'
     show CaughtUp, Entry, Subscribed;
 import 'package:is_logbook_vocabulary/is_logbook_vocabulary.dart'
-    show Kind, SenderWritableKind;
+    show Kind, RefusedTrajectoryClosed, SenderWritableKind;
 import 'package:is_model_vocabulary/is_model_vocabulary.dart'
     show ModelAndAccount, ModelName;
 import 'package:is_node_vocabulary/is_node_vocabulary.dart'
@@ -491,22 +495,64 @@ final class _Asking {
     mission = started.mission;
     final assigned = assignedEntry(trajectory, mission);
     _head = assigned.id;
+    _assigned = assigned.entryId;
     logbook
       ..keep(started.entry)
       ..keep(assigned);
   }
 
   /// An operator closes the trajectory.
-  void close() {
-    final (kind, body) = encodeDecision(
-      TrajectoryClosedByOperator(
-        trajectory: trajectory,
-        mission: mission,
-        operator: OperatorName.parse('nick')!,
-        reason: 'test',
+  void close() => _close(
+    TrajectoryClosedByOperator(
+      trajectory: trajectory,
+      mission: mission,
+      operator: OperatorName.parse('nick')!,
+      reason: 'test',
+    ),
+  );
+
+  /// The docking station closes the trajectory the deck chief stopped in
+  /// [stop], in an entry that reads whole or only as far as what it closes.
+  void closeStopped(EntryId stop, {bool readable = true}) => _close(
+    TrajectoryClosedBecauseDeckChiefStoppedOrRefusedIt(
+      trajectory: trajectory,
+      mission: mission,
+      deckChiefEntry: ObjectId.parse(stop.hex)!,
+    ),
+    readable: readable,
+  );
+
+  void _close(TrajectoryClosed close, {bool readable = true}) {
+    final (kind, body) = encodeDecision(close);
+    logbook.keep(
+      logbookEntry(
+        kind,
+        null,
+        readable
+            ? body
+            : jsonBody({
+                ...jsonDecode(utf8.decode(body)) as Map<String, Object?>,
+                'unknown': 1,
+              }),
       ),
     );
-    logbook.keep(logbookEntry(kind, null, body));
+  }
+
+  /// The deck chief stops the trajectory's agent, its entry naming [named] in
+  /// place of the trajectory it is on, if given.
+  EntryId agentStops({TrajectoryId? named}) {
+    final stop = logbookEntry(
+      TrajectoryStoppedAtUnreadableEntry.kind,
+      null,
+      TrajectoryStoppedAtUnreadableEntry(
+        usersAssigned: _assigned,
+        trajectory: named ?? trajectory,
+        unreadable: fakeEntryId(Uint8List.fromList([6, _stops++])),
+      ).toBody(),
+      trajectory: trajectory,
+    );
+    logbook.keep(stop);
+    return stop.entryId;
   }
 
   /// The trajectory closes, and a message from a person or [bot] starts
@@ -528,7 +574,9 @@ final class _Asking {
   late TrajectoryId trajectory;
   late MissionId mission;
   late ObjectId _head;
+  late EntryId _assigned;
   var _starts = 0;
+  var _stops = 0;
 
   /// Whether reading the rules for a notice throws.
   var noticeRulesThrow = false;
@@ -2117,6 +2165,110 @@ void main() {
       asking.start();
       expect((await asking.noticeAnswer(first)).$2, tells(notAllowed));
       expect((await asking.noticeAnswer(second)).$2, limitReached);
+    });
+
+    group('of an agent the deck chief stopped', () {
+      final stopped = tells(
+        "Something in this conversation couldn't be read, so the agent stopped "
+        'and its work here was closed. To start again, send the agent a new '
+        "message (in a group, mention it). If that's a problem, contact an "
+        'admin.',
+      );
+      final closed = tellsNobody(NoNoticeBecause.trajectoryClosed);
+
+      Future<RefusalNoticeDecision> answerTo(EntryId asked) async =>
+          (await asking.noticeAnswer(asked)).$2;
+
+      test('goes out once, however often it is stopped', () async {
+        begin();
+        expect(await answerTo(asking.agentStops()), stopped);
+        final again = tellsNobody(NoNoticeBecause.alreadyTold);
+        expect(await answerTo(asking.agentStops()), again);
+        await asking.restart();
+        expect(await answerTo(asking.agentStops()), again);
+      });
+
+      test('goes out when it stopped while the service was down', () async {
+        begin();
+        await asking.stop();
+        final stop = asking.agentStops();
+        asking.start();
+        expect(await answerTo(stop), stopped);
+      });
+
+      test('can go out again when it was never posted', () async {
+        begin();
+        final stop = asking.agentStops();
+        expect(await answerTo(stop), stopped);
+        asking.noticeEnds(stop, const NothingRan('Teams was down'));
+        expect(await answerTo(asking.agentStops()), stopped);
+      });
+
+      test(
+        'goes by the setting, the row and the limit for its place',
+        () async {
+          begin(rules: _rules(told: RefusalsTold.nothing));
+          expect(
+            await answerTo(asking.agentStops()),
+            tellsNobody(NoNoticeBecause.notToldHere),
+          );
+          asking.rulesBecome(_rules(notices: false));
+          expect(
+            await answerTo(asking.agentStops()),
+            tellsNobody(NoNoticeBecause.noRow),
+          );
+          asking.rulesBecome(_rules(posts: false, mostNotices: 1));
+          expect(await asking.notice(refusedReply()), tells(notAllowed));
+          expect(await answerTo(asking.agentStops()), limitReached);
+        },
+      );
+
+      for (final readable in [true, false]) {
+        final how = readable ? '' : ', in an entry only read in part';
+
+        test('tells nobody once its trajectory closed$how', () async {
+          begin(rules: _rules(posts: false));
+          final reply = refusedReply();
+          await asking.outcomeOf(reply);
+          await asking.stop();
+          final stop = asking.agentStops();
+          final asked = asking.askNotice(reply);
+          asking.closeStopped(stop, readable: readable);
+          asking.start();
+          expect(await answerTo(stop), closed);
+          expect(await answerTo(asked), closed);
+        });
+      }
+
+      test('that comes as its trajectory closes is let go, and the service '
+          'goes on', () async {
+        begin();
+        final trajectory = asking.trajectory;
+        late final EntryId stop;
+        asking.logbook.beforeNextNoticeAnswer = () {
+          asking.closeStopped(stop);
+          throw LogbookRefused(
+            RefusedTrajectoryClosed(ObjectId.parse(trajectory.hex)!),
+          );
+        };
+        stop = asking.agentStops();
+        await asking.allRead();
+        expect(asking._noticeAnswers, isEmpty);
+        asking._startTrajectory();
+        expect(await answerTo(asking.agentStops()), stopped);
+        await asking.restart();
+        expect(await answerTo(stop), closed);
+      });
+
+      test('needs the entry to name the trajectory it is on', () async {
+        begin();
+        final elsewhere = asking.trajectory;
+        asking._startTrajectory(thread: '2');
+        final odd = asking.agentStops(named: elsewhere);
+        await asking.allRead();
+        expect(asking._noticeAnswers, isEmpty);
+        expect(asking.serviceSaid, contains(startsWith('${odd.hex}: not an')));
+      });
     });
 
     test('whose answer throws is answered with none, and the service goes '
