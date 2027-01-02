@@ -9,6 +9,7 @@ import 'package:is_content_id/is_content_id.dart' show ObjectId;
 import 'package:is_flight_director_deciding/is_flight_director_deciding.dart';
 import 'package:is_flight_director_entries/is_flight_director_entries.dart';
 import 'package:is_flight_rules/is_flight_rules.dart';
+import 'package:is_media_type/is_media_type.dart' show MediaType;
 import 'package:is_trajectory_os_user_vocabulary/is_trajectory_os_user_vocabulary.dart'
     show OneUser;
 import 'package:is_web_address_vocabulary/is_web_address_vocabulary.dart';
@@ -23,7 +24,7 @@ final _path = WebPath.parse(
   '/v1.0/drives/D/items/F:/a.docx:/content'
   '?%40microsoft.graph.conflictBehavior=fail',
 )!;
-final _docx = ContentType.parse(
+final _docx = MediaType.parse(
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
 )!;
 final _file = BuiltFile(ObjectId.of(Uint8List.fromList([1, 2, 3])), _docx);
@@ -186,7 +187,7 @@ void main() {
     }
 
     final plain = _decided(
-      _sending(body: TextRequestBody.of('{}', ContentType.json)!),
+      _sending(body: TextRequestBody.of('{}', MediaType.json)!),
     );
     final plainWritten =
         decisionJson(plain)['makeWebRequests']!

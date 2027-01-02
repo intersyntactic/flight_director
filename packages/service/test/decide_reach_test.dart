@@ -529,7 +529,7 @@ void main() {
   });
 
   group('GrantsReaches.onWebRequests sending a built file', () {
-    final docx = ContentType.parse(
+    final docx = MediaType.parse(
       'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
     )!;
     final cap = SendsBuiltFile.upTo(100000)!;
@@ -573,7 +573,6 @@ void main() {
       keep: BodyToKeep.text,
     );
     final builtOutcome = fakeEntryId(Uint8List.fromList([9, 9]));
-    final docxMedia = MediaType.parse(docx.value)!;
     // A ruling with [file] built as docx on [builtOn], by default the
     // trajectory the send is decided for.
     Object? ruled(
@@ -589,7 +588,7 @@ void main() {
         grants.noteBuiltFileSaved(
           builtOn ?? _trajectory,
           sha256: file.sha256,
-          contentType: docxMedia,
+          contentType: docx,
           outcome: builtOutcome,
         );
       }
@@ -633,7 +632,7 @@ void main() {
           ruled(
             sending(
               '$inFolder$failing',
-              body: BuiltFile(file.sha256, ContentType.parse(other)!),
+              body: BuiltFile(file.sha256, MediaType.parse(other)!),
             ),
           ),
           refusedAsNotBuilt(),

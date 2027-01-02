@@ -384,6 +384,15 @@ void main() {
       _deniedFor(PostTooLong.of(length: 100001, limit: 100000)),
     ),
     (
+      'its connector was too slow, telling the agent how long it had',
+      _refuses(DrawingTookTooLong.of(const Duration(seconds: 5))!),
+      _deniedFor(
+        isA<PostDrawingTookTooLong>()
+            .having((d) => d.why, 'why', contains('5000 milliseconds'))
+            .having((d) => d.why, 'why', contains('too slow')),
+      ),
+    ),
+    (
       "its connector can't draw the shape",
       _refuses(const UnknownShape()),
       _deniedFor(isA<ShapeNotDrawnByConnector>()),

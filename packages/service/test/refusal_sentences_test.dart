@@ -31,13 +31,18 @@ void main() {
         'this app.',
       ),
     );
-    expect(
-      noticeOfReplyNotSent(const NoRulesEntry()),
-      _says(
-        "The agent's reply wasn't sent, because something went wrong on our "
-        'side.',
-      ),
-    );
+    for (final ourFault in [
+      const NoRulesEntry(),
+      PostDrawingTookTooLong.of(const Duration(seconds: 5)),
+    ]) {
+      expect(
+        noticeOfReplyNotSent(ourFault),
+        _says(
+          "The agent's reply wasn't sent, because something went wrong on our "
+          'side.',
+        ),
+      );
+    }
     expect(
       noticeOfReplyNotSent(null),
       _says("The agent's reply couldn't be sent."),
